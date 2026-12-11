@@ -8,6 +8,8 @@ metadata:
   namespace: {{ $.Release.Namespace }}
   labels:
     {{- include "plgd-hub.labels" $ | nindent 4 }}
+{{- with $secretData }}
 data:
-  ca.crt: {{ $secretData | b64enc }}
+  ca.crt: {{ . | b64enc | quote }}
+{{- end }}
 {{- end }}
