@@ -283,7 +283,7 @@ COPY --from=build /go/bin/device-provisioning-service /usr/local/bin/device-prov
 COPY --from=build /go/src/github.com/plgd-dev/hub/device-provisioning-service/config.yaml /configs/device-provisioning-service.yaml
 
 # install scylla
-RUN curl -sSf get.scylladb.com/server | sudo bash -s -- --scylla-version 5.4
+RUN curl -sSf get.scylladb.com/server | sudo bash -s -- --scylla-version 2025.1
 COPY bundle/scylla /scylla
 
 # global
