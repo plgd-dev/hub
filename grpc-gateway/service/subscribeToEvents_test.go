@@ -1065,7 +1065,7 @@ func TestCoAPGatewayServiceHeartbeat(t *testing.T) {
 
 	// turn on coapgw on different port to avoid connecting device to hub
 	// in this case this coapgw will move device to offline
-	coapgwCfg.APIs.COAP.Addr = "localhost:55555"
+	coapgwCfg.APIs.COAP.Addr = "localhost:20020"
 	coapgwTearDown = coapgwTest.New(t, coapgwCfg)
 
 	ev, err = client.Recv()
