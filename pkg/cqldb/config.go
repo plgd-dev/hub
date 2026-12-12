@@ -1,6 +1,7 @@
 package cqldb
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -30,7 +31,7 @@ func (c *KeyspaceConfig) Validate() error {
 		return fmt.Errorf("replication.class('%v') - invalid type %T", c.Replication["class"], c.Replication["class"])
 	}
 	if len(c.Replication) < 2 {
-		return fmt.Errorf("replication must include at least one replication factor")
+		return errors.New("replication must include at least one replication factor")
 	}
 	for key, value := range c.Replication {
 		if key == "class" {
