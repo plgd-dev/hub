@@ -1,6 +1,7 @@
 package cqldb
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
@@ -29,11 +30,27 @@ func (c *KeyspaceConfig) Validate() error {
 	if _, ok := c.Replication["class"].(string); !ok {
 		return fmt.Errorf("replication.class('%v') - invalid type %T", c.Replication["class"], c.Replication["class"])
 	}
-	if _, ok := c.Replication["replication_factor"]; !ok {
-		return fmt.Errorf("replication.replication_factor('%v')", c.Replication["replication_factor"])
+	replicationClass := c.Replication["class"].(string)
+	if replicationClass == "NetworkTopologyStrategy" {
+		if len(c.Replication) < 2 {
+			return errors.New("NetworkTopologyStrategy requires at least one datacenter replication factor")
+		}
+		for key, value := range c.Replication {
+			if key == "class" {
+				continue
+			}
+			if _, ok := value.(int); !ok {
+				return fmt.Errorf("replication.%s('%v') - invalid type %T", key, value, value)
+			}
+		}
+		return nil
 	}
-	if _, ok := c.Replication["replication_factor"].(int); !ok {
-		return fmt.Errorf("replication.replication_factor('%v') - invalid type %T", c.Replication["replication_factor"], c.Replication["replication_factor"])
+	factor, ok := c.Replication["replication_factor"]
+	if !ok {
+		return fmt.Errorf("replication.replication_factor('%v')", factor)
+	}
+	if _, ok := factor.(int); !ok {
+		return fmt.Errorf("replication.replication_factor('%v') - invalid type %T", factor, factor)
 	}
 	return nil
 }

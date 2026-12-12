@@ -103,8 +103,8 @@ clients:
         name: plgdhub
         create: true
         replication:
-          class: SimpleStrategy
-          replication_factor: 1
+          class: NetworkTopologyStrategy
+          datacenter1: 1
       tls:
         caPool: "/secrets/public/rootca.crt"
         keyFile: "/secrets/private/cert.key"
