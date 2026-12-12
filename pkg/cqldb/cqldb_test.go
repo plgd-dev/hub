@@ -43,6 +43,14 @@ func TestKeyspaceConfigValidate(t *testing.T) {
 			wantError: true,
 		},
 		{
+			name: "simple strategy requires replication factor",
+			replication: map[string]interface{}{
+				"class":       "SimpleStrategy",
+				"datacenter1": 1,
+			},
+			wantError: true,
+		},
+		{
 			name: "invalid replication factor type",
 			replication: map[string]interface{}{
 				"class":       "NetworkTopologyStrategy",

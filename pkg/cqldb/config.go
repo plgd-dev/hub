@@ -30,16 +30,27 @@ func (c *KeyspaceConfig) Validate() error {
 	if _, ok := c.Replication["class"].(string); !ok {
 		return fmt.Errorf("replication.class('%v') - invalid type %T", c.Replication["class"], c.Replication["class"])
 	}
-	if len(c.Replication) < 2 {
-		return errors.New("replication must include at least one replication factor")
+	replicationClass := c.Replication["class"].(string)
+	if replicationClass == "NetworkTopologyStrategy" {
+		if len(c.Replication) < 2 {
+			return errors.New("NetworkTopologyStrategy requires at least one datacenter replication factor")
+		}
+		for key, value := range c.Replication {
+			if key == "class" {
+				continue
+			}
+			if _, ok := value.(int); !ok {
+				return fmt.Errorf("replication.%s('%v') - invalid type %T", key, value, value)
+			}
+		}
+		return nil
 	}
-	for key, value := range c.Replication {
-		if key == "class" {
-			continue
-		}
-		if _, ok := value.(int); !ok {
-			return fmt.Errorf("replication.%s('%v') - invalid type %T", key, value, value)
-		}
+	factor, ok := c.Replication["replication_factor"]
+	if !ok {
+		return fmt.Errorf("replication.replication_factor('%v')", factor)
+	}
+	if _, ok := factor.(int); !ok {
+		return fmt.Errorf("replication.replication_factor('%v') - invalid type %T", factor, factor)
 	}
 	return nil
 }
