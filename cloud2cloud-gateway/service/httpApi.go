@@ -47,8 +47,9 @@ type RequestHandler struct {
 func logAndWriteErrorResponse(err error, statusCode int, w http.ResponseWriter) {
 	log.Errorf("%v", err)
 	w.Header().Set(events.ContentTypeKey, "text/plain")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(pkgHttp.ErrToStatusWithDef(err, statusCode))
-	if _, err2 := w.Write([]byte(err.Error())); err2 != nil {
+	if _, err2 := w.Write([]byte(err.Error())); err2 != nil { //nolint:gosec // G705: plain text with nosniff, not rendered as HTML
 		log.Errorf("failed to write error response body: %w", err2)
 	}
 }

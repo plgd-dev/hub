@@ -41,6 +41,7 @@ const (
 	DPSHTTPHost          = "127.0.0.1:20131"
 	DPSEnrollmentGroupID = "6aa1aa8e-2b91-48ee-bfbc-a4e22d8e20d8"
 	DPSOwner             = "1"
+	DPSOwnerClaim        = "sub"
 )
 
 var (
@@ -238,7 +239,7 @@ func MakeAuthorizationConfig() service.AuthorizationConfig {
 	var cfg service.AuthorizationConfig
 	authCfg := config.MakeAuthorizationConfig()
 
-	cfg.OwnerClaim = "sub"
+	cfg.OwnerClaim = DPSOwnerClaim
 	cfg.Provider.Name = config.DEVICE_PROVIDER
 	cfg.Provider.Authority = authCfg.Endpoints[0].Authority
 	cfg.Provider.Audience = authCfg.Audience
@@ -316,7 +317,7 @@ func MakeHTTPConfig() service.HTTPConfig {
 		Config: http.Config{
 			Connection: config.MakeListenerConfig(DPSHTTPHost),
 			Authorization: http.AuthorizationConfig{
-				OwnerClaim: "sub",
+				OwnerClaim: DPSOwnerClaim,
 				Config:     config.MakeValidatorConfig(),
 			},
 			Server: config.MakeHttpServerConfig(),
@@ -401,7 +402,7 @@ func NewHub(id, owner string) *pb.Hub {
 			},
 		},
 		Authorization: &pb.AuthorizationConfig{
-			OwnerClaim: "sub",
+			OwnerClaim: DPSOwnerClaim,
 			Provider: &pb.AuthorizationProviderConfig{
 				Name:         "plgd",
 				Authority:    "authority",

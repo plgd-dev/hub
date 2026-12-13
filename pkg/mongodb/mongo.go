@@ -11,4 +11,9 @@ const (
 	Set    Operator = "$set"
 	Unset  Operator = "$unset"
 	Match  Operator = "$match"
+	Filter Operator = "$filter"
+	Cond   Operator = "$cond"
 )
+
+// IDKey is the name of the primary key field of a MongoDB document.
+const IDKey = "_id"

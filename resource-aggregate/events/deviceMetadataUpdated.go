@@ -1,12 +1,12 @@
 package events
 
 import (
+	"slices"
 	"time"
 
 	pkgTime "github.com/plgd-dev/hub/v2/pkg/time"
 	commands "github.com/plgd-dev/hub/v2/resource-aggregate/commands"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/cqrs/eventstore"
-	"golang.org/x/exp/slices"
 	"google.golang.org/protobuf/proto"
 )
 

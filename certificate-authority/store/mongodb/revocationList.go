@@ -61,12 +61,12 @@ func (s *Store) getRevocationListUpdate(ctx context.Context, query *store.Update
 		cmap[cert.Serial] = cert
 	}
 	pl := mongo.Pipeline{
-		{{Key: mongodb.Match, Value: bson.D{{Key: "_id", Value: query.IssuerID}}}},
+		{{Key: mongodb.Match, Value: bson.D{{Key: mongodb.IDKey, Value: query.IssuerID}}}},
 	}
 	if len(cmap) > 0 {
 		pl = append(pl, bson.D{{Key: "$addFields", Value: bson.M{
 			"duplicates": bson.M{
-				"$filter": bson.M{
+				mongodb.Filter: bson.M{
 					"input": "$" + store.CertificatesKey,
 					"as":    "cert",
 					"cond":  bson.M{mongodb.In: bson.A{"$$cert." + store.SerialKey, maps.Keys(cmap)}},
@@ -148,7 +148,7 @@ func (s *Store) UpdateRevocationList(ctx context.Context, query *store.UpdateRev
 		return nil, err
 	}
 	filter := bson.M{
-		"_id":           query.IssuerID,
+		mongodb.IDKey:   query.IssuerID,
 		store.NumberKey: number.String(),
 	}
 
@@ -159,7 +159,7 @@ func (s *Store) UpdateRevocationList(ctx context.Context, query *store.UpdateRev
 		nextNumber = nextNumber.Add(nextNumber, big.NewInt(1))
 	}
 	update := bson.M{
-		"$set": bson.M{
+		mongodb.Set: bson.M{
 			store.NumberKey:     nextNumber.String(),
 			store.IssuedAtKey:   query.IssuedAt,
 			store.ValidUntilKey: query.ValidUntil,
@@ -186,7 +186,7 @@ func (s *Store) GetRevocationList(ctx context.Context, issuerID string, includeE
 		return nil, fmt.Errorf("invalid revocation list issuerID(%v): %w", issuerID, err)
 	}
 	filter := bson.M{
-		"_id": issuerID,
+		mongodb.IDKey: issuerID,
 	}
 	var opts []*options.FindOneOptions
 	if !includeExpired {
@@ -197,12 +197,12 @@ func (s *Store) GetRevocationList(ctx context.Context, issuerID string, includeE
 			},
 		}
 		projection := bson.M{
-			"_id":               1,
+			mongodb.IDKey:       1,
 			store.NumberKey:     1,
 			store.IssuedAtKey:   1,
 			store.ValidUntilKey: 1,
 			store.CertificatesKey: bson.M{
-				"$filter": bson.M{
+				mongodb.Filter: bson.M{
 					"input": "$" + store.CertificatesKey,
 					"as":    "cert",
 					"cond": bson.M{

@@ -141,7 +141,7 @@ func (h *ResourceUpdater) getConfigurationsByConditions(ctx context.Context, own
 			},
 		})
 	}
-	if (len(idFilter)) == 0 {
+	if len(idFilter) == 0 {
 		return []configurationWithExecution{}, nil
 	}
 

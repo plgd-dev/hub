@@ -109,7 +109,7 @@ func (requestHandler *RequestHandler) validateAuthorizeRequest(clientCfg *Client
 	if clientCfg.RequiredScope != nil {
 		tScope := strings.Split(scope, " ")
 		refScope := pkgStrings.MakeSortedSlice(clientCfg.RequiredScope)
-		if !(pkgStrings.MakeSortedSlice(tScope).IsSubslice(refScope)) {
+		if !pkgStrings.MakeSortedSlice(tScope).IsSubslice(refScope) {
 			uri, err := buildRedirectURI(redirectURI, "", "", "invalid scope")
 			if err != nil {
 				return "", err

@@ -14,6 +14,12 @@ import (
 
 const (
 	temporaryLatestKey = "__latest"
+
+	// keys of aggregation pipeline expressions
+	inputKey = "input"
+	condKey  = "cond"
+	thenKey  = "then"
+	elseKey  = "else"
 )
 
 func addMatchCondition(owner string, id string, notEmpty bool) bson.D {
@@ -71,10 +77,10 @@ func getVersionsPipeline(pl mongo.Pipeline, versions []uint64, latest, exclude b
 	}
 	pl = append(pl, bson.D{{Key: "$addFields", Value: bson.M{
 		pb.VersionsKey: bson.M{
-			"$filter": bson.M{
-				"input": "$" + pb.VersionsKey,
-				"as":    "version",
-				"cond":  cond,
+			mongodb.Filter: bson.M{
+				inputKey: "$" + pb.VersionsKey,
+				"as":     "version",
+				condKey:  cond,
 			},
 		},
 	}}})

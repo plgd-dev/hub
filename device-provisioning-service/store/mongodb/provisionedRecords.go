@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/store"
+	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 )
@@ -59,7 +60,7 @@ func toProvisioningRecordsQueryFilter(owner string, queries *store.ProvisioningR
 	case 1:
 		return or[0]
 	}
-	return bson.D{{Key: "$or", Value: or}}
+	return bson.D{{Key: pkgMongo.Or, Value: or}}
 }
 
 func (s *Store) DeleteProvisioningRecords(ctx context.Context, owner string, query *store.ProvisioningRecordsQuery) (int64, error) {

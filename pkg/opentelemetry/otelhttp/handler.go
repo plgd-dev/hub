@@ -62,10 +62,11 @@ func NewHandler(handler http.Handler, operation string, opts ...Option) http.Han
 		operation: operation,
 	}
 
-	defaultOpts := []Option{
+	defaultOpts := make([]Option, 0, 2+len(opts))
+	defaultOpts = append(defaultOpts,
 		WithSpanOptions(trace.WithSpanKind(trace.SpanKindServer)),
 		WithSpanNameFormatter(defaultHandlerFormatter),
-	}
+	)
 
 	c := newConfig(append(defaultOpts, opts...)...)
 	h.configure(c)

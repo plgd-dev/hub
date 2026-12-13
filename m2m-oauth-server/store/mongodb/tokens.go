@@ -38,7 +38,7 @@ func (s *Store) CreateToken(ctx context.Context, owner string, token *pb.Token) 
 func toFilter(owner string, req *pb.GetTokensRequest) (filter bson.D, hint interface{}) {
 	setIdOwnerHint := true
 	if len(req.GetIdFilter()) > 0 {
-		filter = append(filter, bson.E{Key: "_id", Value: bson.M{mongodb.In: req.GetIdFilter()}})
+		filter = append(filter, bson.E{Key: mongodb.IDKey, Value: bson.M{mongodb.In: req.GetIdFilter()}})
 	} else {
 		setIdOwnerHint = false
 	}
@@ -145,7 +145,7 @@ func (s *Store) DeleteTokens(ctx context.Context, owner string, req *pb.DeleteTo
 		},
 	}
 	if len(req.GetIdFilter()) > 0 {
-		filter = append(filter, bson.E{Key: "_id", Value: bson.M{mongodb.In: req.GetIdFilter()}})
+		filter = append(filter, bson.E{Key: mongodb.IDKey, Value: bson.M{mongodb.In: req.GetIdFilter()}})
 	}
 	blacklisted := pb.Token_BlackListed{
 		Flag:      true,
@@ -169,7 +169,7 @@ func (s *Store) DeleteTokens(ctx context.Context, owner string, req *pb.DeleteTo
 		{Key: pb.ExpirationKey, Value: bson.M{"$gt": int64(0)}},
 	}
 	if len(req.GetIdFilter()) > 0 {
-		deleteFilter = append(deleteFilter, bson.E{Key: "_id", Value: bson.M{mongodb.In: req.GetIdFilter()}})
+		deleteFilter = append(deleteFilter, bson.E{Key: mongodb.IDKey, Value: bson.M{mongodb.In: req.GetIdFilter()}})
 	}
 
 	deleteRet, err := s.Store.Collection(tokensCol).DeleteMany(ctx, deleteFilter)

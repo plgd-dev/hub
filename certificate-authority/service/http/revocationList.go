@@ -79,7 +79,7 @@ func (requestHandler *requestHandler) writeRevocationList(w http.ResponseWriter,
 		return err
 	}
 	w.Header().Set(pkgHttp.ContentTypeHeaderKey, "application/pkix-crl")
-	_, err = w.Write(crl)
+	_, err = w.Write(crl) //nolint:gosec // G705: DER-encoded CRL served as application/pkix-crl
 	return err
 }
 

@@ -25,7 +25,7 @@ const (
 
 var idOwnerIndex = mongo.IndexModel{
 	Keys: bson.D{
-		{Key: "_id", Value: 1},
+		{Key: pkgMongo.IDKey, Value: 1},
 		{Key: pb.OwnerKey, Value: 1},
 	},
 }

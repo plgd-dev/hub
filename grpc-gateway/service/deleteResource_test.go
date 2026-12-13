@@ -265,7 +265,7 @@ func TestRequestHandlerBatchDeleteResource(t *testing.T) {
 			},
 			want: func() *events.ResourceDeleted {
 				rdel := pbTest.MakeResourceDeleted(deviceID, test.TestResourceSwitchesHref, test.TestResourceSwitchesResourceTypes, "")
-				links := test.CollectionLinkRepresentations{}
+				links := make(test.CollectionLinkRepresentations, 0, len(switchIDs))
 				for _, switchID := range switchIDs {
 					links = append(links, test.CollectionLinkRepresentation{
 						Href:           test.TestResourceSwitchesInstanceHref(switchID),

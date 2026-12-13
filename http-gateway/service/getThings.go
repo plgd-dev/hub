@@ -332,10 +332,10 @@ func ThingSetSecurity(td *wotTD.ThingDescription, openIDConfigs []openid.Config)
 		ss := wotTD.SecurityScheme{
 			Scheme: "oauth2",
 			Flow:   bridgeDeviceTD.StringToPtr("code"),
-			Token:  &(openIDConfigs[idx].TokenURL),
+			Token:  &openIDConfigs[idx].TokenURL,
 		}
 		if openIDConfigs[idx].AuthURL != "" {
-			ss.Authorization = &(openIDConfigs[idx].AuthURL)
+			ss.Authorization = &openIDConfigs[idx].AuthURL
 		}
 		td.SecurityDefinitions[toSecurityName(idx)] = ss
 		td.Security.StringArray = append(td.Security.StringArray, toSecurityName(idx))

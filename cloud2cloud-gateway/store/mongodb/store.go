@@ -37,7 +37,7 @@ func incrementSubscriptionSequenceNumber(ctx context.Context, col *mongo.Collect
 
 	var res bson.M
 	opts := &options.FindOneAndUpdateOptions{}
-	result := col.FindOneAndUpdate(ctx, bson.M{"_id": subscriptionID}, bson.M{"$inc": bson.M{sequenceNumberKey: 1}}, opts.SetReturnDocument(options.After))
+	result := col.FindOneAndUpdate(ctx, bson.M{pkgMongo.IDKey: subscriptionID}, bson.M{"$inc": bson.M{sequenceNumberKey: 1}}, opts.SetReturnDocument(options.After))
 	if result.Err() != nil {
 		return 0, fmt.Errorf("cannot increment sequence number for %v: %w", subscriptionID, result.Err())
 	}

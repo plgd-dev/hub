@@ -9,6 +9,7 @@ import (
 
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/store"
 	"github.com/plgd-dev/hub/v2/pkg/log"
+	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -79,11 +80,11 @@ func getProvisioningRecordCreationDate(defaultTime time.Time, provisionedDevice 
 
 func setValueByDate(key, datePath string, dateOperator string, date int64, value interface{}) bson.M {
 	return bson.M{
-		"$set": bson.M{
+		pkgMongo.Set: bson.M{
 			key: bson.M{
 				"$ifNull": bson.A{
 					bson.M{
-						"$cond": bson.M{
+						pkgMongo.Cond: bson.M{
 							"if": bson.M{
 								dateOperator: bson.A{"$" + datePath, date},
 							},
@@ -103,7 +104,7 @@ func updateProvisioningRecord(provisionedDevice *store.ProvisioningRecord) []bso
 		creationDate = getProvisioningRecordCreationDate(time.Now(), provisionedDevice)
 	}
 	ret := []bson.M{
-		{"$set": bson.M{
+		{pkgMongo.Set: bson.M{
 			"_id":                      provisionedDevice.GetId(),
 			store.EnrollmentGroupIDKey: provisionedDevice.GetEnrollmentGroupId(),
 			store.DeviceIDKey:          provisionedDevice.GetDeviceId(),

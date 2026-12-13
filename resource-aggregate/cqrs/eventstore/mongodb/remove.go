@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"github.com/hashicorp/go-multierror"
+	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/cqrs/eventstore"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -46,7 +47,7 @@ func (s *EventStore) removeEventsUpToVersion(ctx context.Context, queries []even
 		updOpts := options.Update()
 		updOpts.SetHint(hint)
 		_, err = s.client().Database(s.DBName()).Collection(getEventCollectionName()).UpdateMany(ctx, filter, bson.M{
-			"$set": bson.M{
+			pkgMongo.Set: bson.M{
 				firstVersionKey: q.Version,
 			},
 			"$pull": bson.M{

@@ -9,6 +9,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/internal/math"
+	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	pkgTime "github.com/plgd-dev/hub/v2/pkg/time"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/cqrs/eventstore"
 	"go.mongodb.org/mongo-driver/bson"
@@ -242,7 +243,7 @@ func (r *queryResolver) toMongoQuery(maxVersionKey string) (filter bson.M, hint 
 		hint = aggregateIDLastVersionQueryIndex
 	}
 
-	return bson.M{"$or": orQueries}, hint
+	return bson.M{pkgMongo.Or: orQueries}, hint
 }
 
 func versionQueryToMongoQuery(query eventstore.VersionQuery, op signOperator, maxVersionKey string) bson.D {
@@ -312,7 +313,7 @@ func snapshotQueriesToMongoQuery(groupID string, queries []eventstore.SnapshotQu
 		groupIDKey:     1,
 		aggregateIDKey: 1,
 		eventsKey: bson.M{
-			"$filter": bson.M{
+			pkgMongo.Filter: bson.M{
 				"input": "$" + eventsKey,
 				"as":    eventsKey,
 				"cond": bson.M{
@@ -352,7 +353,7 @@ func snapshotQueriesToMongoQuery(groupID string, queries []eventstore.SnapshotQu
 		}
 		if (q.AggregateID == "" || q.AggregateID == uuid.Nil.String()) && len(q.Types) > 0 {
 			optsTypes.SetHint(groupIDTypesQueryIndex)
-			typeQueries = append(typeQueries, bson.D{{Key: groupIDKey, Value: groupID}, {Key: typesKey, Value: bson.M{"$all": q.Types}}, {Key: isActiveKey, Value: true}})
+			typeQueries = append(typeQueries, bson.D{{Key: groupIDKey, Value: groupID}, {Key: typesKey, Value: bson.M{pkgMongo.All: q.Types}}, {Key: isActiveKey, Value: true}})
 			continue
 		}
 
@@ -365,13 +366,13 @@ func snapshotQueriesToMongoQuery(groupID string, queries []eventstore.SnapshotQu
 	r := make([]mongoQuery, 0, 2)
 	if len(resourceQueries) > 0 {
 		r = append(r, mongoQuery{
-			filter:  bson.M{"$or": resourceQueries},
+			filter:  bson.M{pkgMongo.Or: resourceQueries},
 			options: opts,
 		})
 	}
 	if len(typeQueries) > 0 {
 		r = append(r, mongoQuery{
-			filter:  bson.M{"$or": typeQueries},
+			filter:  bson.M{pkgMongo.Or: typeQueries},
 			options: optsTypes,
 		})
 	}

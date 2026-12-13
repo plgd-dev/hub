@@ -29,6 +29,9 @@ const (
 	eventTypeKey     = "eventtype"
 )
 
+// nullValue is the CQL literal for a null value
+const nullValue = "null"
+
 // partition key: deviceIDKey
 // clustering key: idKey
 var primaryKey = []string{deviceIDKey, idKey}

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -17,7 +18,6 @@ import (
 	"github.com/plgd-dev/hub/v2/test/config"
 	kitStrings "github.com/plgd-dev/kit/v2/strings"
 	"go.uber.org/atomic"
-	"golang.org/x/exp/slices"
 )
 
 type SendEventFunc = func(e *pb.Event) error
@@ -95,7 +95,7 @@ func convDevicesToDevicesByHub(devices []*pb.Device) []devicesByHub {
 		sort.Slice(list, func(i, j int) bool {
 			return list[i].hubID < list[j].hubID
 		})
-		i := slices.IndexFunc[[]devicesByHub](list, func(elem devicesByHub) bool {
+		i := slices.IndexFunc(list, func(elem devicesByHub) bool {
 			return strings.Compare(d.GetData().GetEventMetadata().GetHubId(), elem.hubID) == 0
 		})
 		if i != -1 {

@@ -166,7 +166,7 @@ func main() {
 	maxNum := flag.Int("maxNum", 1, "maximum number of devices which will be onboarded")
 	flag.Parse()
 
-	ctx, cancel := context.WithTimeout(context.Background(), *discoverDuration+15*time.Second*(time.Duration(*maxNum+1)))
+	ctx, cancel := context.WithTimeout(context.Background(), *discoverDuration+15*time.Second*time.Duration(*maxNum+1))
 	defer cancel()
 	if *authAddr == "" {
 		*authAddr = *addr

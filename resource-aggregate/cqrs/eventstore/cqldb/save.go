@@ -61,18 +61,18 @@ func eventToKeyValues(event eventstore.Event, insert bool, data []byte) keyValue
 	serviceID, ok := event.ServiceID()
 	if ok {
 		if serviceID == "" {
-			serviceID = "null"
+			serviceID = nullValue
 		}
 		kvs = append(kvs, keyValue{Key: serviceIDKey, Val: serviceID})
 	} else if insert {
-		kvs = append(kvs, keyValue{Key: serviceIDKey, Val: "null"})
+		kvs = append(kvs, keyValue{Key: serviceIDKey, Val: nullValue})
 	}
 	etagData := event.ETag()
 	if etagData != nil {
 		kvs = append(kvs, keyValue{Key: etagKey, Val: encodeToBlob(etagData.ETag)})
 		kvs = append(kvs, keyValue{Key: etagTimestampKey, Val: strconv.FormatInt(etagData.Timestamp, 10)})
 	} else {
-		kvs = append(kvs, keyValue{Key: etagKey, Val: "null"})
+		kvs = append(kvs, keyValue{Key: etagKey, Val: nullValue})
 		kvs = append(kvs, keyValue{Key: etagTimestampKey, Val: "0"})
 	}
 	return kvs

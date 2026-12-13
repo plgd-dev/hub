@@ -237,7 +237,7 @@ func testRequestHandlerSubscribeToEvents(t *testing.T, deviceID string, resource
 					pb.SubscribeToEvents_CreateSubscription_RESOURCE_CHANGED,
 				},
 				ResourceIdFilter:       resourceFilter.resourceIdFilter,
-				HttpResourceIdFilter:   resourceFilter.httpResourceIdFilter,
+				HttpResourceIdFilter:   resourceFilter.httpResourceIdFilter, //nolint:staticcheck // tests the deprecated filter
 				DeviceIdFilter:         deviceIDFilter,
 				LeadResourceTypeFilter: leadResourceTypeFilter,
 			},

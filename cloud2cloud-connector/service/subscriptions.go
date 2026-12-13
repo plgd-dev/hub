@@ -138,7 +138,7 @@ func subscribe(ctx context.Context, tracerProvider trace.TracerProvider, href, c
 func cancelSubscription(ctx context.Context, tracerProvider trace.TracerProvider, href string, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud) error {
 	client := linkedCloud.GetHTTPClient(tracerProvider)
 	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, linkedCloud.Endpoint.URL+pkgHttpUri.CanonicalHref(href), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodDelete, linkedCloud.Endpoint.URL+pkgHttpUri.CanonicalHref(href), nil) //nolint:gosec // G704: the endpoint of a linked cloud configured by its administrator
 	if err != nil {
 		return fmt.Errorf("cannot create delete request: %w", err)
 	}
@@ -148,7 +148,7 @@ func cancelSubscription(ctx context.Context, tracerProvider trace.TracerProvider
 	req.Header.Set("Connection", "close")
 	req.Close = true
 
-	httpResp, err := client.Do(req)
+	httpResp, err := client.Do(req) //nolint:gosec // G704: the endpoint of a linked cloud configured by its administrator
 	if err != nil {
 		return fmt.Errorf("cannot delete: %w", err)
 	}

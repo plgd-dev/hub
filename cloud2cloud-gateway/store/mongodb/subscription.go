@@ -7,6 +7,7 @@ import (
 
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/events"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-gateway/store"
+	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -44,7 +45,7 @@ var typeResourceIDQueryIndex = mongo.IndexModel{
 
 var typeInitializedIDQueryIndex = mongo.IndexModel{
 	Keys: bson.D{
-		{Key: "_id", Value: 1},
+		{Key: pkgMongo.IDKey, Value: 1},
 		{Key: initializedKey, Value: 1},
 	},
 }
@@ -169,7 +170,7 @@ func (s *Store) SetInitialized(ctx context.Context, subscriptionID string) error
 
 	opts := &options.UpdateOptions{}
 	opts.SetHint(typeInitializedIDQueryIndex.Keys)
-	_, err := col.UpdateOne(ctx, bson.D{{Key: "_id", Value: subscriptionID}, {Key: initializedKey, Value: false}}, bson.M{"$set": bson.M{initializedKey: true}}, opts)
+	_, err := col.UpdateOne(ctx, bson.D{{Key: pkgMongo.IDKey, Value: subscriptionID}, {Key: initializedKey, Value: false}}, bson.M{pkgMongo.Set: bson.M{initializedKey: true}}, opts)
 	if err != nil {
 		return fmt.Errorf("cannot set initialized for %v: %w", subscriptionID, err)
 	}
@@ -179,7 +180,7 @@ func (s *Store) SetInitialized(ctx context.Context, subscriptionID string) error
 func (s *Store) PopSubscription(ctx context.Context, subscriptionID string) (sub store.Subscription, err error) {
 	var dbsub DBSub
 	col := s.Collection(subscriptionsCName)
-	res := col.FindOneAndDelete(ctx, bson.M{"_id": subscriptionID})
+	res := col.FindOneAndDelete(ctx, bson.M{pkgMongo.IDKey: subscriptionID})
 	if res.Err() != nil {
 		return sub, res.Err()
 	}
@@ -197,7 +198,7 @@ func (s *Store) LoadSubscriptions(ctx context.Context, query store.SubscriptionQ
 	col := s.Collection(subscriptionsCName)
 	switch {
 	case query.SubscriptionID != "":
-		iter, err = col.Find(ctx, bson.M{"_id": query.SubscriptionID})
+		iter, err = col.Find(ctx, bson.M{pkgMongo.IDKey: query.SubscriptionID})
 	case query.Type == "" && query.DeviceID == "" && query.Href == "":
 		iter, err = col.Find(ctx, bson.M{})
 	case query.Type == "":
