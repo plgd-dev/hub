@@ -144,14 +144,21 @@ func VerifyChains(capool *x509.CertPool, crlVerify CRLVerification) func(rawCert
 }
 
 // VerifyResumedConnection returns a tls.Config.VerifyConnection callback that
-// applies verifyPeerCertificate to the verified chains of a resumed session.
+// applies verifyPeerCertificate to the certificates of a resumed session.
 // crypto/tls calls VerifyPeerCertificate only on a full handshake, so without
 // this a resumed session would skip the checks it makes, such as revocation.
+// A session in which the peer presented no certificate is not checked, as a
+// server that does not request client certificates does not call
+// VerifyPeerCertificate on a full handshake either.
 func VerifyResumedConnection(verifyPeerCertificate func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error) func(tls.ConnectionState) error {
 	return func(cs tls.ConnectionState) error {
-		if !cs.DidResume {
+		if !cs.DidResume || len(cs.PeerCertificates) == 0 {
 			return nil
 		}
-		return verifyPeerCertificate(nil, cs.VerifiedChains)
+		rawCerts := make([][]byte, 0, len(cs.PeerCertificates))
+		for _, cert := range cs.PeerCertificates {
+			rawCerts = append(rawCerts, cert.Raw)
+		}
+		return verifyPeerCertificate(rawCerts, cs.VerifiedChains)
 	}
 }
