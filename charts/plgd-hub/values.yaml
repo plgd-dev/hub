@@ -1039,7 +1039,7 @@ resourcedirectory:
           create: true
           replication:
             class: NetworkTopologyStrategy
-            datacenter1: 1
+            replication_factor: 1
         tls:
           caPool:
           keyFile:
@@ -1381,7 +1381,7 @@ resourceaggregate:
           create: true
           replication:
             class: NetworkTopologyStrategy
-            datacenter1: 1
+            replication_factor: 1
         tls:
           caPool:
           keyFile:
@@ -1979,7 +1979,7 @@ identitystore:
           create: true
           replication:
             class: NetworkTopologyStrategy
-            datacenter1: 1
+            replication_factor: 1
         tls:
           caPool:
           keyFile:
@@ -3047,7 +3047,7 @@ certificateauthority:
           create: true
           replication:
             class: NetworkTopologyStrategy
-            datacenter1: 1
+            replication_factor: 1
         tls:
           caPool:
           keyFile:

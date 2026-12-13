@@ -36,6 +36,36 @@ func TestKeyspaceConfigValidate(t *testing.T) {
 			},
 		},
 		{
+			name: "network topology strategy with replication factor for all datacenters",
+			replication: map[string]interface{}{
+				"class":              "NetworkTopologyStrategy",
+				"replication_factor": 3,
+			},
+		},
+		{
+			name: "fully qualified network topology strategy",
+			replication: map[string]interface{}{
+				"class":       "org.apache.cassandra.locator.NetworkTopologyStrategy",
+				"datacenter1": 1,
+			},
+		},
+		{
+			name: "zero replication factor",
+			replication: map[string]interface{}{
+				"class":       "NetworkTopologyStrategy",
+				"datacenter1": 0,
+			},
+			wantError: true,
+		},
+		{
+			name: "simple strategy with zero replication factor",
+			replication: map[string]interface{}{
+				"class":              "SimpleStrategy",
+				"replication_factor": 0,
+			},
+			wantError: true,
+		},
+		{
 			name: "missing replication factor",
 			replication: map[string]interface{}{
 				"class": "NetworkTopologyStrategy",

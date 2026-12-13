@@ -96,7 +96,7 @@ clients:
         create: true
         replication:
           class: NetworkTopologyStrategy
-          datacenter1: 1
+          replication_factor: 1
       tls:
         caPool: "/secrets/public/rootca.crt"
         keyFile: "/secrets/private/cert.key"

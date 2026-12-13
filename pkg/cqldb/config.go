@@ -3,6 +3,7 @@ package cqldb
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/plgd-dev/hub/v2/pkg/security/certManager/client"
@@ -31,7 +32,10 @@ func (c *KeyspaceConfig) Validate() error {
 		return fmt.Errorf("replication.class('%v') - invalid type %T", c.Replication["class"], c.Replication["class"])
 	}
 	replicationClass := c.Replication["class"].(string)
-	if replicationClass == "NetworkTopologyStrategy" {
+	// The class may be given by its short or fully qualified name, such as
+	// org.apache.cassandra.locator.NetworkTopologyStrategy.
+	if replicationClass[strings.LastIndex(replicationClass, ".")+1:] == "NetworkTopologyStrategy" {
+		// Datacenter names, or replication_factor for all datacenters.
 		if len(c.Replication) < 2 {
 			return errors.New("NetworkTopologyStrategy requires at least one datacenter replication factor")
 		}
@@ -39,8 +43,8 @@ func (c *KeyspaceConfig) Validate() error {
 			if key == "class" {
 				continue
 			}
-			if _, ok := value.(int); !ok {
-				return fmt.Errorf("replication.%s('%v') - invalid type %T", key, value, value)
+			if err := validateReplicationFactor(key, value); err != nil {
+				return err
 			}
 		}
 		return nil
@@ -49,8 +53,16 @@ func (c *KeyspaceConfig) Validate() error {
 	if !ok {
 		return fmt.Errorf("replication.replication_factor('%v')", factor)
 	}
-	if _, ok := factor.(int); !ok {
-		return fmt.Errorf("replication.replication_factor('%v') - invalid type %T", factor, factor)
+	return validateReplicationFactor("replication_factor", factor)
+}
+
+func validateReplicationFactor(key string, value interface{}) error {
+	factor, ok := value.(int)
+	if !ok {
+		return fmt.Errorf("replication.%s('%v') - invalid type %T", key, value, value)
+	}
+	if factor < 1 {
+		return fmt.Errorf("replication.%s('%v') - must be at least 1", key, value)
 	}
 	return nil
 }
