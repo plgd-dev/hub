@@ -121,6 +121,7 @@ func newCoapResourceCreateOrUpdateRequest(ctx context.Context, messagePool *pool
 	err = req.SetupPost(resourceID.GetHref(), token, mediaType,
 		bytes.NewReader(content.GetData()))
 	if err != nil {
+		messagePool.ReleaseMessage(req)
 		return nil, err
 	}
 	if resourceInterface != "" {
@@ -144,6 +145,7 @@ func NewCoapResourceRetrieveRequest(ctx context.Context, messagePool *pool.Pool,
 	req := messagePool.AcquireMessage(ctx)
 	err = req.SetupGet(event.GetResourceId().GetHref(), token)
 	if err != nil {
+		messagePool.ReleaseMessage(req)
 		return nil, err
 	}
 	if event.GetResourceInterface() != "" {
@@ -154,6 +156,7 @@ func NewCoapResourceRetrieveRequest(ctx context.Context, messagePool *pool.Pool,
 	}
 	for _, etag := range event.GetEtag() {
 		if err := req.AddETag(etag); err != nil {
+			messagePool.ReleaseMessage(req)
 			return nil, err
 		}
 	}
@@ -168,6 +171,7 @@ func NewCoapResourceDeleteRequest(ctx context.Context, messagePool *pool.Pool, e
 	req := messagePool.AcquireMessage(ctx)
 	err = req.SetupDelete(event.GetResourceId().GetHref(), token)
 	if err != nil {
+		messagePool.ReleaseMessage(req)
 		return nil, err
 	}
 	if event.GetResourceInterface() != "" {
