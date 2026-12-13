@@ -3,6 +3,7 @@ package x509
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"time"
@@ -139,5 +140,18 @@ func VerifyChains(capool *x509.CertPool, crlVerify CRLVerification) func(rawCert
 			err = errs
 		}
 		return NewError(chains, err)
+	}
+}
+
+// VerifyResumedConnection returns a tls.Config.VerifyConnection callback that
+// applies verifyPeerCertificate to the verified chains of a resumed session.
+// crypto/tls calls VerifyPeerCertificate only on a full handshake, so without
+// this a resumed session would skip the checks it makes, such as revocation.
+func VerifyResumedConnection(verifyPeerCertificate func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error) func(tls.ConnectionState) error {
+	return func(cs tls.ConnectionState) error {
+		if !cs.DidResume {
+			return nil
+		}
+		return verifyPeerCertificate(nil, cs.VerifiedChains)
 	}
 }

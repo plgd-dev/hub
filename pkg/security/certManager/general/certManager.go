@@ -182,6 +182,7 @@ func (a *CertManager) GetServerTLSConfig() *tls.Config {
 			Enabled: true,
 			Verify:  a.VerifyByCRL,
 		})
+		cfg.VerifyConnection = pkgX509.VerifyResumedConnection(cfg.VerifyPeerCertificate)
 	}
 	return cfg
 }
@@ -194,16 +195,16 @@ func (a *CertManager) GetClientTLSConfig() *tls.Config {
 	}
 
 	cfg := &tls.Config{
-		RootCAs:                  a.GetCertificateAuthorities(),
-		GetClientCertificate:     getClientCertificate,
-		PreferServerCipherSuites: true,
-		MinVersion:               tls.VersionTLS12,
+		RootCAs:              a.GetCertificateAuthorities(),
+		GetClientCertificate: getClientCertificate,
+		MinVersion:           tls.VersionTLS12,
 	}
 	if a.config.CRL.Enabled {
 		cfg.VerifyPeerCertificate = pkgX509.VerifyChains(a.GetCertificateAuthorities(), pkgX509.CRLVerification{
 			Enabled: true,
 			Verify:  a.VerifyByCRL,
 		})
+		cfg.VerifyConnection = pkgX509.VerifyResumedConnection(cfg.VerifyPeerCertificate)
 	}
 	return cfg
 }
