@@ -290,7 +290,14 @@ func stopResourceObservation(req *mux.Message, client *session, deviceID, href s
 	if !canceled {
 		return nil, statusErrorf(coapCodes.BadRequest, "%w", getStopObserveResourceErr(deviceID, href, errors.New("subscription not found")))
 	}
-	return CreateResourceContentToObserver(client, nil, 1, req.Token())
+	msg, err := CreateResourceContentToObserver(client, nil, 1, req.Token())
+	if err != nil {
+		return nil, err
+	}
+	// The response to a deregistration is a plain response without the Observe
+	// option (RFC 7641 section 3.6); a client would take it for a notification.
+	msg.Remove(coapMessage.Observe)
+	return msg, nil
 }
 
 func clientResetObservationHandler(req *mux.Message, client *session) (*pool.Message, error) {

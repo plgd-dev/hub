@@ -366,8 +366,9 @@ func makeTestCoapHandler(t *testing.T) func(w *responsewriter.ResponseWriter[*co
 			respOptions := message.Options{
 				message.Option{ID: message.ETag, Value: []byte(TestETag)},
 			}
-			_, err = r.Options().Observe()
-			if err == nil {
+			// Only a registration is answered with Observe; the response to a
+			// deregistration is a plain response (RFC 7641 section 3.6).
+			if obs, errObs := r.Options().Observe(); errObs == nil && obs == 0 {
 				respOptions, _, _ = respOptions.AddUint32(make([]byte, 10), message.Observe, 12345)
 			}
 			etag, err := r.ETag()
