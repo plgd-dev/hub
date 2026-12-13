@@ -10,7 +10,7 @@ import AppContext from '@shared-ui/app/share/AppContext'
 
 import { Props } from './PendingCommandsExpandableList.types'
 import PendingCommandsList from '../PendingCommandsList'
-import { motion, AnimatePresence } from 'framer-motion'
+import { motion, AnimatePresence } from 'motion/react'
 import DateFormat from '@/containers/PendingCommands/DateFormat'
 import { getPendingCommandStatusColorAndLabel, hasCommandExpired } from '@/containers/PendingCommands/utils'
 import { messages as t } from '../PendingCommands.i18n'
