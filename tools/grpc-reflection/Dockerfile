@@ -1,4 +1,4 @@
-FROM golang:1.25.6-alpine AS build
+FROM golang:1.27.5-alpine AS build
 ARG DIRECTORY
 ARG NAME
 ARG VERSION

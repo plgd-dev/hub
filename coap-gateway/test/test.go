@@ -34,6 +34,7 @@ func MakeConfig(t require.TestingT) service.Config {
 	cfg.APIs.COAP.OwnerCacheExpiration = time.Minute
 	cfg.APIs.COAP.SubscriptionBufferSize = 1000
 	cfg.APIs.COAP.MessagePoolSize = 1000
+	cfg.APIs.COAP.MessageQueueSize = 16
 	cfg.APIs.COAP.KeepAlive = new(coapService.KeepAlive)
 	cfg.APIs.COAP.KeepAlive.Timeout = time.Second * 20
 	cfg.APIs.COAP.BlockwiseTransfer.Enabled = config.COAP_GATEWAY_UDP_ENABLED

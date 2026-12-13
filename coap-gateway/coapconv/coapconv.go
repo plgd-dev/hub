@@ -124,7 +124,10 @@ func newCoapResourceCreateOrUpdateRequest(ctx context.Context, messagePool *pool
 		return nil, err
 	}
 	if resourceInterface != "" {
-		req.AddOptionString(message.URIQuery, uri.InterfaceQueryKeyPrefix+resourceInterface)
+		if err = req.AddOptionString(message.URIQuery, uri.InterfaceQueryKeyPrefix+resourceInterface); err != nil {
+			messagePool.ReleaseMessage(req)
+			return nil, fmt.Errorf("cannot set interface query: %w", err)
+		}
 	}
 	return req, nil
 }
@@ -144,7 +147,10 @@ func NewCoapResourceRetrieveRequest(ctx context.Context, messagePool *pool.Pool,
 		return nil, err
 	}
 	if event.GetResourceInterface() != "" {
-		req.AddOptionString(message.URIQuery, uri.InterfaceQueryKeyPrefix+event.GetResourceInterface())
+		if err = req.AddOptionString(message.URIQuery, uri.InterfaceQueryKeyPrefix+event.GetResourceInterface()); err != nil {
+			messagePool.ReleaseMessage(req)
+			return nil, fmt.Errorf("cannot set interface query: %w", err)
+		}
 	}
 	for _, etag := range event.GetEtag() {
 		if err := req.AddETag(etag); err != nil {
@@ -165,7 +171,10 @@ func NewCoapResourceDeleteRequest(ctx context.Context, messagePool *pool.Pool, e
 		return nil, err
 	}
 	if event.GetResourceInterface() != "" {
-		req.AddOptionString(message.URIQuery, uri.InterfaceQueryKeyPrefix+event.GetResourceInterface())
+		if err = req.AddOptionString(message.URIQuery, uri.InterfaceQueryKeyPrefix+event.GetResourceInterface()); err != nil {
+			messagePool.ReleaseMessage(req)
+			return nil, fmt.Errorf("cannot set interface query: %w", err)
+		}
 	}
 	return req, nil
 }
