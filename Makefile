@@ -211,6 +211,7 @@ define RUN-DOCKER-MONGO
 	docker run \
 		-d \
 		--network=host \
+		--ulimit nofile=65536:65536 \
 		--name=$(1) \
 		-v $(WORKING_DIRECTORY)/.tmp/$(1):/data/db \
 		-v $(CERT_PATH):/certs --user $(USER_ID):$(GROUP_ID) \
