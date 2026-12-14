@@ -13,12 +13,12 @@ export const useValidationsSchema = (group: 'group1' | 'group2' | 'group3' | 'co
             name: z
                 .string()
                 .trim()
-                .min(1, { message: _(g.requiredField, { field: _(g.name) }) }),
-            hubIds: z.array(z.string()).min(1, { message: _(g.requiredField, { field: _(t.linkedHubs) }) }),
+                .min(1, { error: _(g.requiredField, { field: _(g.name) }) }),
+            hubIds: z.array(z.string()).min(1, { error: _(g.requiredField, { field: _(t.linkedHubs) }) }),
             owner: z
                 .string()
                 .trim()
-                .min(1, { message: _(g.requiredField, { field: _(g.ownerID) }) }),
+                .min(1, { error: _(g.requiredField, { field: _(g.ownerID) }) }),
         })
     }, [_])
 
@@ -30,7 +30,7 @@ export const useValidationsSchema = (group: 'group1' | 'group2' | 'group3' | 'co
                         certificateChain: z
                             .string()
                             .trim()
-                            .min(1, { message: _(g.requiredField, { field: _(g.certificate) }) }),
+                            .min(1, { error: _(g.requiredField, { field: _(g.certificate) }) }),
                     }),
                 }),
             }),
@@ -43,7 +43,7 @@ export const useValidationsSchema = (group: 'group1' | 'group2' | 'group3' | 'co
                 preSharedKey: z
                     .string()
                     .trim()
-                    .min(16, { message: _(g.minLength, { field: _(t.preSharedKey), length: 16 }) }),
+                    .min(16, { error: _(g.minLength, { field: _(t.preSharedKey), length: 16 }) }),
             }),
         [_]
     )
@@ -52,7 +52,7 @@ export const useValidationsSchema = (group: 'group1' | 'group2' | 'group3' | 'co
         group1: schemaGroup1,
         group2: schemaGroup2,
         group3: schemaGroup3,
-        combine: schemaGroup1.merge(schemaGroup2).merge(schemaGroup3),
+        combine: schemaGroup1.extend(schemaGroup2.shape).extend(schemaGroup3.shape),
     }
 
     return groups[group]

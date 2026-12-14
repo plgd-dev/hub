@@ -18,11 +18,12 @@ import TableActionButton from '@shared-ui/components/Organisms/TableActionButton
 import { convertAndNormalizeValueFromTo, findClosestUnit } from '@shared-ui/components/Atomic/TimeoutControl/utils'
 import { commandTimeoutUnits } from '@shared-ui/components/Atomic/TimeoutControl/constants'
 import DeleteModal from '@shared-ui/components/Atomic/Modal/components/DeleteModal'
+import { ResourceType } from '@shared-ui/components/Organisms/ResourceToggleCreator/ResourceToggleCreator.types'
 
 import { messages as g } from '@/containers/Global.i18n'
 import { messages as confT } from '../../../../SnippetService.i18n'
 import { useValidationsSchema } from '../../validationSchema'
-import { Props, Inputs, ResourceTypeEnhanced } from './Tab1.types'
+import { Props, Inputs } from './Tab1.types'
 import JsonConfigModal from '@/containers/SnippetService/Configurations/DetailPage/JsonConfigModal'
 import { hasConfigurationResourceError, hasInvalidConfigurationResource } from '@/containers/SnippetService/utils'
 import testId from '@/testId'
@@ -46,10 +47,10 @@ const Tab1: FC<Props> = (props) => {
         schema,
     })
 
-    const [resources, setResources] = useState<ResourceTypeEnhanced[]>(defaultFormData.resources || [])
+    const [resources, setResources] = useState<ResourceType[]>(defaultFormData.resources || [])
     const [updateResource, setUpdateResource] = useState<string | undefined>(undefined)
     const [createResource, setCreateResource] = useState<boolean>(false)
-    const [deleteResource, setDeleteResource] = useState<ResourceTypeEnhanced | undefined>(undefined)
+    const [deleteResource, setDeleteResource] = useState<ResourceType | undefined>(undefined)
 
     useEffect(() => {
         if (defaultFormData) {

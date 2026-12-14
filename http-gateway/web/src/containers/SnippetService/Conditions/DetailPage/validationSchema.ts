@@ -14,7 +14,7 @@ export const useValidationsSchema = (tab: 'tab1' | 'tab2' | 'tab3') => {
                 name: z
                     .string()
                     .trim()
-                    .min(1, { message: _(g.requiredField, { field: _(g.name) }) }),
+                    .min(1, { error: _(g.requiredField, { field: _(g.name) }) }),
             }),
         [_]
     )
@@ -25,15 +25,15 @@ export const useValidationsSchema = (tab: 'tab1' | 'tab2' | 'tab3') => {
                 deviceIdFilter: z
                     .array(z.string())
                     .nonempty()
-                    .min(1, { message: _(g.requiredField, { field: _(confT.deviceIdFilter) }) }),
+                    .min(1, { error: _(g.requiredField, { field: _(confT.deviceIdFilter) }) }),
                 resourceTypeFilter: z
                     .array(z.string())
                     .nonempty()
-                    .min(1, { message: _(g.requiredField, { field: _(confT.resourceTypeFilter) }) }),
+                    .min(1, { error: _(g.requiredField, { field: _(confT.resourceTypeFilter) }) }),
                 resourceHrefFilter: z
                     .array(z.string())
                     .nonempty()
-                    .min(1, { message: _(g.requiredField, { field: _(confT.resourceHrefFilter) }) }),
+                    .min(1, { error: _(g.requiredField, { field: _(confT.resourceHrefFilter) }) }),
             }),
         [_]
     )
@@ -44,7 +44,7 @@ export const useValidationsSchema = (tab: 'tab1' | 'tab2' | 'tab3') => {
                 apiAccessToken: z
                     .string()
                     .trim()
-                    .min(1, { message: _(g.requiredField, { field: _(confT.APIAccessToken) }) }),
+                    .min(1, { error: _(g.requiredField, { field: _(confT.APIAccessToken) }) }),
             }),
         [_]
     )

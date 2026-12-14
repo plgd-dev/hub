@@ -12,5 +12,3 @@ export type Inputs = {
     name: string
     resources: ResourceType[]
 }
-
-export type ResourceTypeEnhanced = ResourceType & { id: number }
