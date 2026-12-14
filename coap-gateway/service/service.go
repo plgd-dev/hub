@@ -540,7 +540,12 @@ func getTLSInfo(ctx context.Context, conn net.Conn, logger log.Logger) (deviceID
 }
 
 func (s *Service) coapConnOnNew(coapConn mux.Conn) {
-	tlsDeviceID, tlsValidUntil := getTLSInfo(s.ctx, coapConn.NetConn(), s.logger)
+	var tlsDeviceID string
+	var tlsValidUntil time.Time
+	// without required client certificates the server does not request them, so there is nothing to read
+	if s.config.APIs.COAP.TLS.IsEnabled() && s.config.APIs.COAP.TLS.Embedded.ClientCertificateRequired {
+		tlsDeviceID, tlsValidUntil = getTLSInfo(s.ctx, coapConn.NetConn(), s.logger)
+	}
 	client := newSession(s, coapConn, tlsDeviceID, tlsValidUntil)
 	coapConn.SetContextValue(clientKey, client)
 	coapConn.AddOnClose(func() {
