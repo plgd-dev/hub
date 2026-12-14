@@ -155,7 +155,7 @@ jobs:
     - name: Get npm dependencies
       run: |
         cd http-gateway/web
-        npm install
+        npm ci --ignore-scripts
     - name: Generate SBOM
       uses: anchore/sbom-action@v0
       with:

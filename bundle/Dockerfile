@@ -282,8 +282,17 @@ COPY --from=build /go/src/github.com/plgd-dev/hub/tools/grpc-reflection/config.y
 COPY --from=build /go/bin/device-provisioning-service /usr/local/bin/device-provisioning-service
 COPY --from=build /go/src/github.com/plgd-dev/hub/device-provisioning-service/config.yaml /configs/device-provisioning-service.yaml
 
-# install scylla
-RUN curl -sSf get.scylladb.com/server | sudo bash -s -- --scylla-version 2026.1
+# install scylla from its signed apt repository
+RUN mkdir -p /etc/apt/keyrings \
+    && gpg --homedir /tmp --no-default-keyring --keyring /tmp/scylladb.gpg --keyserver hkp://keyserver.ubuntu.com:80 \
+        --recv-keys d0a112e067426ab2 491c93b9de7496a7 a43e06657bac99e3 c503c686b007f39e \
+    && gpg --homedir /tmp --no-default-keyring --keyring /tmp/scylladb.gpg --export > /etc/apt/keyrings/scylladb.gpg \
+    && rm -f /tmp/scylladb.gpg* \
+    && curl -fsSL --proto "=https" https://downloads.scylladb.com/deb/ubuntu/scylla-2026.1.list -o /etc/apt/sources.list.d/scylla.list \
+    && apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends scylla \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
 COPY bundle/scylla /scylla
 
 # global
