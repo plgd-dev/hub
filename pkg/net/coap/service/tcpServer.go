@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 
 	coapDtlsServer "github.com/plgd-dev/go-coap/v3/dtls/server"
@@ -27,7 +28,16 @@ type tcpServer struct {
 }
 
 func (s *tcpServer) Serve() error {
-	return s.coapServer.Serve(s.listener)
+	return ignoreServerClosed(s.coapServer.Serve(s.listener))
+}
+
+// ignoreServerClosed treats the error of a server closed before or while it
+// serves as the end of serving, as net/http's ErrServerClosed is.
+func ignoreServerClosed(err error) error {
+	if errors.Is(err, net.ErrServerClosed) {
+		return nil
+	}
+	return err
 }
 
 func (s *tcpServer) Close() error {
