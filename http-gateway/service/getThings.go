@@ -49,7 +49,7 @@ const (
 	ThingLinkRelationCollection = "collection"
 )
 
-func (requestHandler *RequestHandler) getResourceLinks(ctx context.Context, deviceFilter []string, typeFilter []string) ([]*events.ResourceLinksPublished, error) {
+func (requestHandler *RequestHandler) getResourceLinks(ctx context.Context, deviceFilter, typeFilter []string) ([]*events.ResourceLinksPublished, error) {
 	client, err := requestHandler.client.GrpcGatewayClient().GetResourceLinks(ctx, &pb.GetResourceLinksRequest{
 		DeviceIdFilter: deviceFilter,
 		TypeFilter:     typeFilter,

@@ -171,8 +171,8 @@ func TestBatchDeleteResources(t *testing.T) {
 	}()
 	c := pb.NewGrpcGatewayClient(conn)
 
-	// TODO: copy services initialization from the real coap-gw to the mock coap-gw,
-	// for now we must force TCP when mock coap-gw is used
+	// The mock coap-gw does not initialize its services like the real coap-gw,
+	// so TCP must be forced when the mock coap-gw is used
 	// _, _ = test.OnboardDevSim(ctx, t, c, deviceID, config.ACTIVE_COAP_SCHEME+"://"+config.COAP_GW_HOST, nil)
 	_, shutdown := test.OnboardDevSim(ctx, t, c, deviceID, string(schema.TCPSecureScheme)+"://"+config.COAP_GW_HOST, nil)
 	require.True(t, bh.WaitForFirstSignIn(time.Second*20))

@@ -527,7 +527,7 @@ func processGetResourceLinks(w *responsewriter.ResponseWriter[*client.Conn], dev
 	}
 }
 
-func processGetDiscovery(w *responsewriter.ResponseWriter[*client.Conn], query string, deviceID string, numResources, resourceDataSize int) {
+func processGetDiscovery(w *responsewriter.ResponseWriter[*client.Conn], query, deviceID string, numResources, resourceDataSize int) {
 	if query == uri.InterfaceQueryKeyPrefix+interfaces.OC_IF_B {
 		processBatchResourceLinks(w, deviceID, numResources, resourceDataSize)
 		return

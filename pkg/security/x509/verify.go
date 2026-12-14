@@ -34,7 +34,7 @@ func IsRootCA(cert *x509.Certificate) bool {
 	return cert.IsCA && bytes.Equal(cert.RawIssuer, cert.RawSubject) && cert.CheckSignature(cert.SignatureAlgorithm, cert.RawTBSCertificate, cert.Signature) == nil
 }
 
-func setCAPools(roots *x509.CertPool, intermediates *x509.CertPool, certs []*x509.Certificate) {
+func setCAPools(roots, intermediates *x509.CertPool, certs []*x509.Certificate) {
 	for _, cert := range certs {
 		if !cert.IsCA {
 			continue
@@ -51,7 +51,7 @@ func setCAPools(roots *x509.CertPool, intermediates *x509.CertPool, certs []*x50
 }
 
 // Verify verifies certificate against certificate authorities.
-func Verify(certificates []*x509.Certificate, certificateAuthorities []*x509.Certificate, useSystemRoots bool, opts x509.VerifyOptions) ([][]*x509.Certificate, error) {
+func Verify(certificates, certificateAuthorities []*x509.Certificate, useSystemRoots bool, opts x509.VerifyOptions) ([][]*x509.Certificate, error) {
 	if len(certificates) == 0 {
 		return nil, errors.New("at least one certificate need to be set")
 	}

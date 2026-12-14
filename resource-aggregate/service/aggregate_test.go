@@ -132,14 +132,18 @@ func TestAggregateHandlePublishResourceLinks(t *testing.T) {
 	}
 }
 
-func testHandlePublishResource(ctx context.Context, t *testing.T, publisher *publisher.Publisher, eventstore *mongodb.EventStore, userID, deviceID, owner, hubID string, hrefs []string) {
-	pc := testMakePublishResourceRequest(deviceID, hrefs)
+type testPublishResourceIdentity struct {
+	userID, deviceID, owner, hubID string
+}
 
-	ag, err := service.NewAggregate(commands.NewResourceID(pc.GetDeviceId(), commands.ResourceLinksHref), eventstore, service.NewResourceLinksFactoryModel(userID, owner, hubID), cqrsAggregate.NewDefaultRetryFunc(1))
+func testHandlePublishResource(ctx context.Context, t *testing.T, publisher *publisher.Publisher, eventstore *mongodb.EventStore, id testPublishResourceIdentity, hrefs []string) {
+	pc := testMakePublishResourceRequest(id.deviceID, hrefs)
+
+	ag, err := service.NewAggregate(commands.NewResourceID(pc.GetDeviceId(), commands.ResourceLinksHref), eventstore, service.NewResourceLinksFactoryModel(id.userID, id.owner, id.hubID), cqrsAggregate.NewDefaultRetryFunc(1))
 	require.NoError(t, err)
 	events, err := ag.PublishResourceLinks(ctx, pc)
 	require.NoError(t, err)
-	service.PublishEvents(publisher, userID, deviceID, ag.ResourceID(), events, log.Get())
+	service.PublishEvents(publisher, id.userID, id.deviceID, ag.ResourceID(), events, log.Get())
 }
 
 func TestAggregateDuplicitPublishResource(t *testing.T) {
@@ -237,7 +241,7 @@ func TestAggregateHandleUnpublishResource(t *testing.T) {
 		naClient.Close()
 	}()
 
-	testHandlePublishResource(ctx, t, publisher, eventstore, userID, deviceID, owner, cfg.HubID, []string{resourceID})
+	testHandlePublishResource(ctx, t, publisher, eventstore, testPublishResourceIdentity{userID: userID, deviceID: deviceID, owner: owner, hubID: cfg.HubID}, []string{resourceID})
 
 	pc := testMakeUnpublishResourceRequest(deviceID, []string{resourceID})
 
@@ -291,7 +295,7 @@ func TestAggregateHandleUnpublishAllResources(t *testing.T) {
 		naClient.Close()
 	}()
 
-	testHandlePublishResource(ctx, t, publisher, eventstore, userID, deviceID, owner, cfg.HubID, []string{resourceID1, resourceID2, resourceID3})
+	testHandlePublishResource(ctx, t, publisher, eventstore, testPublishResourceIdentity{userID: userID, deviceID: deviceID, owner: owner, hubID: cfg.HubID}, []string{resourceID1, resourceID2, resourceID3})
 
 	pc := testMakeUnpublishResourceRequest(deviceID, []string{})
 
@@ -352,7 +356,7 @@ func TestAggregateHandleUnpublishResourceSubset(t *testing.T) {
 		naClient.Close()
 	}()
 
-	testHandlePublishResource(ctx, t, publisher, eventstore, userID, deviceID, owner, cfg.HubID, []string{resourceID1, resourceID2, resourceID3, resourceID4})
+	testHandlePublishResource(ctx, t, publisher, eventstore, testPublishResourceIdentity{userID: userID, deviceID: deviceID, owner: owner, hubID: cfg.HubID}, []string{resourceID1, resourceID2, resourceID3, resourceID4})
 
 	ag, err := service.NewAggregate(commands.NewResourceID(deviceID, commands.ResourceLinksHref), eventstore, service.NewResourceLinksFactoryModel(userID, owner, cfg.HubID), cqrsAggregate.NewDefaultRetryFunc(1))
 	require.NoError(t, err)
@@ -439,7 +443,7 @@ func testMakeUpdateResourceRequest(deviceID, href, resourceInterface, correlatio
 	return &r
 }
 
-func testMakeRetrieveResourceRequest(deviceID, href string, correlationID string, timeToLive time.Duration) *commands.RetrieveResourceRequest {
+func testMakeRetrieveResourceRequest(deviceID, href, correlationID string, timeToLive time.Duration) *commands.RetrieveResourceRequest {
 	r := commands.RetrieveResourceRequest{
 		ResourceId: &commands.ResourceId{
 			DeviceId: deviceID,
@@ -455,7 +459,7 @@ func testMakeRetrieveResourceRequest(deviceID, href string, correlationID string
 	return &r
 }
 
-func testMakeDeleteResourceRequest(deviceID, href string, correlationID string, timeToLive time.Duration) *commands.DeleteResourceRequest {
+func testMakeDeleteResourceRequest(deviceID, href, correlationID string, timeToLive time.Duration) *commands.DeleteResourceRequest {
 	r := commands.DeleteResourceRequest{
 		ResourceId: &commands.ResourceId{
 			DeviceId: deviceID,
@@ -471,7 +475,7 @@ func testMakeDeleteResourceRequest(deviceID, href string, correlationID string, 
 	return &r
 }
 
-func testMakeCreateResourceRequest(deviceID, href string, correlationID string, timeToLive time.Duration) *commands.CreateResourceRequest {
+func testMakeCreateResourceRequest(deviceID, href, correlationID string, timeToLive time.Duration) *commands.CreateResourceRequest {
 	r := commands.CreateResourceRequest{
 		ResourceId: &commands.ResourceId{
 			DeviceId: deviceID,
@@ -665,7 +669,7 @@ func TestAggregateHandleNotifyContentChanged(t *testing.T) {
 		naClient.Close()
 	}()
 
-	testHandlePublishResource(ctx, t, publisher, eventstore, userID, deviceID, owner, cfg.HubID, []string{resourceID})
+	testHandlePublishResource(ctx, t, publisher, eventstore, testPublishResourceIdentity{userID: userID, deviceID: deviceID, owner: owner, hubID: cfg.HubID}, []string{resourceID})
 
 	ag, err := service.NewAggregate(commands.NewResourceID(deviceID, resourceID), eventstore, service.NewResourceStateFactoryModel(userID, owner, cfg.HubID), cqrsAggregate.NewDefaultRetryFunc(1))
 	require.NoError(t, err)

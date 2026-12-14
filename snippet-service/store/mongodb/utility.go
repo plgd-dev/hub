@@ -22,7 +22,7 @@ const (
 	elseKey  = "else"
 )
 
-func addMatchCondition(owner string, id string, notEmpty bool) bson.D {
+func addMatchCondition(owner, id string, notEmpty bool) bson.D {
 	match := bson.D{
 		{Key: pb.VersionsKey + ".0", Value: bson.M{mongodb.Exists: notEmpty}},
 	}
@@ -179,7 +179,7 @@ func toDeleteResult(err error, partialSuccess bool) error {
 	return nil
 }
 
-func (s *Store) deleteVersion(ctx context.Context, collection, owner string, id string, versions []uint64) error {
+func (s *Store) deleteVersion(ctx context.Context, collection, owner, id string, versions []uint64) error {
 	pl := getVersionsPipeline(mongo.Pipeline{}, versions, false, true)
 	// take last element from versions array as latest (if it exists)
 	pl = append(pl, bson.D{{Key: mongodb.Set, Value: bson.M{

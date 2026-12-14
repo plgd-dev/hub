@@ -130,6 +130,25 @@ type resourceFilter struct {
 	leadResourceTypeFilterEnabled bool
 }
 
+// leadResourceTypeSetUpOptions enables the lead resource type in the eventbus of all services.
+func leadResourceTypeSetUpOptions(t *testing.T) []service.SetUpOption {
+	coapGWCfg := coapgwTest.MakeConfig(t)
+	coapGWCfg.Clients.Eventbus.NATS.LeadResourceType.Enabled = true
+	rdCfg := rdTest.MakeConfig(t)
+	rdCfg.Clients.Eventbus.NATS.LeadResourceType.Enabled = true
+	grpcGWCfg := grpcgwTest.MakeConfig(t)
+	grpcGWCfg.Clients.Eventbus.NATS.LeadResourceType.Enabled = true
+	raCfg := raTest.MakeConfig(t)
+	raCfg.Clients.Eventbus.NATS.LeadResourceType = &natsClient.LeadResourceTypePublisherConfig{
+		Enabled:     true,
+		RegexFilter: []string{types.CORE_LIGHT},
+		UseUUID:     config.LeadResourceUseUUID(),
+	}
+	err := raCfg.Clients.Eventbus.NATS.Validate()
+	require.NoError(t, err)
+	return []service.SetUpOption{service.WithCOAPGWConfig(coapGWCfg), service.WithRDConfig(rdCfg), service.WithGRPCGWConfig(grpcGWCfg), service.WithRAConfig(raCfg)}
+}
+
 func testRequestHandlerSubscribeToEvents(t *testing.T, deviceID string, resourceFilter resourceFilter) {
 	deadline := time.Now().Add(config.TEST_TIMEOUT)
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
@@ -137,21 +156,7 @@ func testRequestHandlerSubscribeToEvents(t *testing.T, deviceID string, resource
 
 	var opts []service.SetUpOption
 	if resourceFilter.leadResourceTypeFilterEnabled {
-		coapGWCfg := coapgwTest.MakeConfig(t)
-		coapGWCfg.Clients.Eventbus.NATS.LeadResourceType.Enabled = true
-		rdCfg := rdTest.MakeConfig(t)
-		rdCfg.Clients.Eventbus.NATS.LeadResourceType.Enabled = true
-		grpcGWCfg := grpcgwTest.MakeConfig(t)
-		grpcGWCfg.Clients.Eventbus.NATS.LeadResourceType.Enabled = true
-		raCfg := raTest.MakeConfig(t)
-		raCfg.Clients.Eventbus.NATS.LeadResourceType = &natsClient.LeadResourceTypePublisherConfig{
-			Enabled:     true,
-			RegexFilter: []string{types.CORE_LIGHT},
-			UseUUID:     config.LeadResourceUseUUID(),
-		}
-		err := raCfg.Clients.Eventbus.NATS.Validate()
-		require.NoError(t, err)
-		opts = append(opts, service.WithCOAPGWConfig(coapGWCfg), service.WithRDConfig(rdCfg), service.WithGRPCGWConfig(grpcGWCfg), service.WithRAConfig(raCfg))
+		opts = leadResourceTypeSetUpOptions(t)
 	}
 	tearDown := service.SetUp(ctx, t, opts...)
 	defer tearDown()

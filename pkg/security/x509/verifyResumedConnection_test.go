@@ -150,6 +150,35 @@ func handshake(t *testing.T, serverCfg, clientCfg *tls.Config) (bool, error) {
 	return res.resumed, res.err
 }
 
+// newResumptionTestConfigs returns TLS 1.3 server and client configurations where the server
+// verifies the client certificate chain with verifyChain on every handshake, resumed ones included.
+func newResumptionTestConfigs(pki testPKI, clientAuth tls.ClientAuthType, clientCert bool, verifyChain func([]*x509.Certificate) error) (*tls.Config, *tls.Config) {
+	verifyPeerCertificate := func(_ [][]byte, chains [][]*x509.Certificate) error {
+		if len(chains) == 0 {
+			return errors.New("empty chains")
+		}
+		return verifyChain(chains[0])
+	}
+	serverCfg := &tls.Config{
+		MinVersion:            tls.VersionTLS13,
+		Certificates:          []tls.Certificate{pki.serverCert},
+		ClientCAs:             pki.roots,
+		ClientAuth:            clientAuth,
+		VerifyPeerCertificate: verifyPeerCertificate,
+		VerifyConnection:      pkgX509.VerifyResumedConnection(verifyPeerCertificate),
+	}
+	clientCfg := &tls.Config{
+		MinVersion:         tls.VersionTLS13,
+		RootCAs:            pki.roots,
+		ServerName:         "localhost",
+		ClientSessionCache: tls.NewLRUClientSessionCache(1),
+	}
+	if clientCert {
+		clientCfg.Certificates = []tls.Certificate{pki.clientCert}
+	}
+	return serverCfg, clientCfg
+}
+
 func TestVerifyResumedConnectionTLSHandshake(t *testing.T) {
 	pki := newTestPKI(t)
 	errRevoked := errors.New("certificate revoked")
@@ -168,32 +197,12 @@ func TestVerifyResumedConnectionTLSHandshake(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var revoked atomic.Bool
-			verifyPeerCertificate := func(_ [][]byte, chains [][]*x509.Certificate) error {
-				if len(chains) == 0 {
-					return errors.New("empty chains")
-				}
-				if revoked.Load() && chains[0][0].Equal(pki.clientLeaf) {
+			serverCfg, clientCfg := newResumptionTestConfigs(pki, tt.clientAuth, tt.clientCert, func(chain []*x509.Certificate) error {
+				if revoked.Load() && chain[0].Equal(pki.clientLeaf) {
 					return errRevoked
 				}
 				return nil
-			}
-			serverCfg := &tls.Config{
-				MinVersion:            tls.VersionTLS13,
-				Certificates:          []tls.Certificate{pki.serverCert},
-				ClientCAs:             pki.roots,
-				ClientAuth:            tt.clientAuth,
-				VerifyPeerCertificate: verifyPeerCertificate,
-				VerifyConnection:      pkgX509.VerifyResumedConnection(verifyPeerCertificate),
-			}
-			clientCfg := &tls.Config{
-				MinVersion:         tls.VersionTLS13,
-				RootCAs:            pki.roots,
-				ServerName:         "localhost",
-				ClientSessionCache: tls.NewLRUClientSessionCache(1),
-			}
-			if tt.clientCert {
-				clientCfg.Certificates = []tls.Certificate{pki.clientCert}
-			}
+			})
 
 			resumed, err := handshake(t, serverCfg, clientCfg)
 			require.NoError(t, err)
