@@ -227,7 +227,7 @@ func (c *EnrollmentGroupsCache) CheckExpirations(t time.Time) {
 				e.Delete(id)
 				return true
 			}
-			if loadTime(&g.expireAt).After(t) {
+			if t.After(loadTime(&g.expireAt)) {
 				e.Delete(id)
 				c.cacheByID.Delete(id)
 			} else {

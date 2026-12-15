@@ -47,13 +47,15 @@ func NewLinkedHub(ctx context.Context, expiration time.Duration, cfg *pb.Hub, fi
 	}
 	closer.AddFunc(tokenCache.Close)
 
-	return &LinkedHub{
+	h := &LinkedHub{
 		cfg:                  cfg,
 		certificateAuthority: certificateAuthority,
 		tokenCache:           tokenCache,
 		closer:               closer,
 		expiration:           expiration,
-	}, nil
+	}
+	h.Refresh(time.Now())
+	return h, nil
 }
 
 func (h *LinkedHub) SignIdentityCertificate(ctx context.Context, in *pbCA.SignCertificateRequest, opts ...grpc.CallOption) (*pbCA.SignCertificateResponse, error) {
@@ -93,14 +95,14 @@ func (h *LinkedHub) IsExpired(now time.Time) bool {
 	if h.invalid.Load() {
 		return true
 	}
-	if loadTime(&h.expireAt).After(now) {
+	if now.After(loadTime(&h.expireAt)) {
 		return true
 	}
 	tokenExpireAt := loadTime(&h.tokenExpireAt)
 	if tokenExpireAt.IsZero() {
 		return false
 	}
-	return tokenExpireAt.After(now)
+	return now.After(tokenExpireAt)
 }
 
 // loadTime returns the stored time or the zero time if none was stored.

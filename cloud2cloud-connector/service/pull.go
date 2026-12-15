@@ -244,7 +244,7 @@ func (p *pullDevicesHandler) pullDevices(ctx context.Context, linkedAccount stor
 
 	userID := linkedAccount.UserID
 	for deviceID := range registeredDevices {
-		if err := p.deleteDevice(ctx, deviceID, userID); err != nil {
+		if err := p.deleteDevice(ctx, userID, deviceID); err != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -263,7 +263,7 @@ func (p *pullDevicesHandler) getDevicesWithResourceLinks(ctx context.Context, li
 	if linkedCloud.SupportedSubscriptionEvents.NeedPullDevices() {
 		ok, pullErrors := p.pullDevices(ctx, linkedAccount, linkedCloud, devices)
 		if !ok {
-			return errors.Join(errs...)
+			return pullErrors
 		}
 		errs = append(errs, pullErrors)
 	}

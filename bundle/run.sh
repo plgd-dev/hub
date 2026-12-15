@@ -140,7 +140,7 @@ CERT_TOOL_ELLIPTIC_CURVE=${CERT_TOOL_ELLIPTIC_CURVE:-P256}
 
 fqdnSAN="--cert.san.domain=$FQDN"
 # an IPv4 or IPv6 address goes to the IP SANs, a host name to the DNS SANs
-if [[ "$FQDN" =~ ^[0-9.]+$ || "$FQDN" == *:* ]]; then
+if [[ "$FQDN" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ || "$FQDN" == *:* ]]; then
   fqdnSAN="--cert.san.ip=$FQDN"
 fi
 
