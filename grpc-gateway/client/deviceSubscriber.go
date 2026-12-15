@@ -54,7 +54,7 @@ func NewDeviceSubscriptionHandlers(operations Operations) *DeviceSubscriptionHan
 	}
 }
 
-func (h *DeviceSubscriptionHandlers) wantToProcessEvent(key uint64, eventVersion uint64, fromDB bool) bool {
+func (h *DeviceSubscriptionHandlers) wantToProcessEvent(key, eventVersion uint64, fromDB bool) bool {
 	h.mutex.Lock()
 	defer h.mutex.Unlock()
 

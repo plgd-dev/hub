@@ -76,7 +76,7 @@ func isFilteredDevice(filteredDeviceIDs set, deviceID string) bool {
 	return false
 }
 
-func isFilteredResourceIDs(filteredResourceIDs set, filteredHrefs set, resourceID *commands.ResourceId) bool {
+func isFilteredResourceIDs(filteredResourceIDs, filteredHrefs set, resourceID *commands.ResourceId) bool {
 	if len(filteredHrefs) == 0 && len(filteredResourceIDs) == 0 {
 		return true
 	}

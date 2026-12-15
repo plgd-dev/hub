@@ -153,7 +153,7 @@ func New(ctx context.Context, config *Config, fileWatcher *fsnotify.Watcher, log
 }
 
 // NewEventStoreWithClient creates a new EventStore with a session.
-func newEventStoreWithClient(ctx context.Context, store *pkgMongo.Store, dbPrefix string, colPrefix string, eventMarshaler MarshalerFunc, eventUnmarshaler UnmarshalerFunc, logDebugfFunc LogDebugfFunc) (*EventStore, error) {
+func newEventStoreWithClient(ctx context.Context, store *pkgMongo.Store, dbPrefix, colPrefix string, eventMarshaler MarshalerFunc, eventUnmarshaler UnmarshalerFunc, logDebugfFunc LogDebugfFunc) (*EventStore, error) {
 	if store == nil {
 		return nil, errors.New("invalid client")
 	}
