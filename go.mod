@@ -28,7 +28,7 @@ require (
 	github.com/panjf2000/ants/v2 v2.12.1
 	github.com/pion/dtls/v3 v3.1.16
 	github.com/pion/logging v0.2.4
-	github.com/plgd-dev/device/v2 v2.6.1-0.20261215120713-2ed58d4fb5f6
+	github.com/plgd-dev/device/v2 v2.6.1-0.20261215211844-ecef35a56f95
 	github.com/plgd-dev/go-coap/v3 v3.9.3-0.20261213180848-7926c284a92d
 	github.com/plgd-dev/kit/v2 v2.0.0-20211006190727-057b33161b90
 	github.com/pseudomuto/protoc-gen-doc v1.5.1
