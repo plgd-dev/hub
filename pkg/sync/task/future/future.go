@@ -2,8 +2,7 @@ package future
 
 import (
 	"context"
-
-	"go.uber.org/atomic"
+	"sync/atomic"
 )
 
 type Value interface{}

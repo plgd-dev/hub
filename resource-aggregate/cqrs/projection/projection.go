@@ -2,10 +2,10 @@ package projection
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/pkg/log"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/commands"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/cqrs/eventbus"
@@ -69,12 +69,12 @@ func (p *Projection) Register(ctx context.Context, deviceID string) (created boo
 	}
 	topics, updateSubscriber := p.topicManager.Add(deviceID)
 	releaseAndReturnError := func(deviceID string, err error) error {
-		var errors *multierror.Error
-		errors = multierror.Append(errors, fmt.Errorf("cannot register device %v: %w", deviceID, err))
+		var errs []error
+		errs = append(errs, fmt.Errorf("cannot register device %v: %w", deviceID, err))
 		if err := p.release(r); err != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot register device: %w", err))
+			errs = append(errs, fmt.Errorf("cannot register device: %w", err))
 		}
-		return errors.ErrorOrNil()
+		return errors.Join(errs...)
 	}
 	if updateSubscriber {
 		err = p.cqrsProjection.SubscribeTo(topics)
@@ -105,13 +105,13 @@ func (p *Projection) Unregister(deviceID string) error {
 	d := r.Data().(*deviceProjection)
 	d.mutex.Lock()
 	defer d.mutex.Unlock()
-	var errors *multierror.Error
+	var errs []error
 	for range 2 {
 		if err := p.release(r); err != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot unregister projection for %v: %w", deviceID, err))
+			errs = append(errs, fmt.Errorf("cannot unregister projection for %v: %w", deviceID, err))
 		}
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 // Models returns models via onModel function for device, resource or nil for non exist.

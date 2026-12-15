@@ -14,7 +14,6 @@ import (
 	"github.com/plgd-dev/hub/v2/pkg/log"
 	pkgHttpPb "github.com/plgd-dev/hub/v2/pkg/net/http/pb"
 	"github.com/plgd-dev/hub/v2/pkg/sync/task/future"
-	"go.uber.org/atomic"
 )
 
 type HTTPClient struct {
@@ -65,21 +64,21 @@ func NewHTTPClient(client *http.Client, tokenEndpoint string) *HTTPClient {
 
 type tokenRecord struct {
 	blacklisted bool
-	validUntil  atomic.Time
+	validUntil  time.Time
 	onExpire    func(uuid.UUID)
 }
 
 func newTokenRecord(blacklisted bool, validUntil time.Time, onExpire func(uuid.UUID)) *tokenRecord {
 	t := tokenRecord{
 		blacklisted: blacklisted,
+		validUntil:  validUntil,
 		onExpire:    onExpire,
 	}
-	t.validUntil.Store(validUntil)
 	return &t
 }
 
 func (t *tokenRecord) IsExpired(now time.Time) bool {
-	value := t.validUntil.Load()
+	value := t.validUntil
 	if value.IsZero() {
 		return false
 	}
@@ -257,7 +256,7 @@ func (t *TokenCache) VerifyTrust(ctx context.Context, issuer, token string, toke
 		if errG != nil {
 			return errG
 		}
-		t.logger.Debugf("token(id=%s) found in cache (blacklisted=%v, validUntil=%v)", tokenID, tv.blacklisted, tv.validUntil.Load())
+		t.logger.Debugf("token(id=%s) found in cache (blacklisted=%v, validUntil=%v)", tokenID, tv.blacklisted, tv.validUntil)
 		if tv.blacklisted {
 			return ErrBlackListedToken
 		}

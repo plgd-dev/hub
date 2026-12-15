@@ -2,11 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/go-coap/v3/pkg/cache"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/events"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
@@ -55,12 +55,12 @@ func (s *SubscriptionManager) SubscribeToDevices(ctx context.Context, linkedAcco
 	}
 	_, _, err = s.store.LoadOrCreateSubscription(sub)
 	if err != nil {
-		var errors *multierror.Error
-		errors = multierror.Append(errors, fmt.Errorf("cannot store subscription to DB: %w", err))
+		var errs []error
+		errs = append(errs, fmt.Errorf("cannot store subscription to DB: %w", err))
 		if err2 := cancelDevicesSubscription(ctx, s.tracerProvider, linkedAccount, linkedCloud, sub.ID); err2 != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot cancel subscription %v: %w", sub.ID, err2))
+			errs = append(errs, fmt.Errorf("cannot cancel subscription %v: %w", sub.ID, err2))
 		}
-		return errors.ErrorOrNil()
+		return errors.Join(errs...)
 	}
 	return nil
 }
@@ -89,13 +89,13 @@ func cancelDevicesSubscription(ctx context.Context, tracerProvider trace.TracerP
 }
 
 func (s *SubscriptionManager) handleDevicesRegistered(ctx context.Context, d SubscriptionData, devices events.DevicesRegistered) error {
-	var errors *multierror.Error
+	var errs []error
 	for _, device := range devices {
 		_, err := s.isClient.AddDevice(ctx, &pbIS.AddDeviceRequest{
 			DeviceId: device.ID,
 		})
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 			continue
 		}
 		if d.linkedCloud.SupportedSubscriptionEvents.StaticDeviceEvents {
@@ -117,12 +117,12 @@ func (s *SubscriptionManager) handleDevicesRegistered(ctx context.Context, d Sub
 			deviceID:      device.ID,
 		})
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func (s *SubscriptionManager) handleDevicesUnregistered(ctx context.Context, subscriptionData SubscriptionData, correlationID string, devices events.DevicesUnregistered) error {
 	userID := subscriptionData.linkedAccount.UserID
-	var errors *multierror.Error
+	var errs []error
 	for _, device := range devices {
 		_, ok := s.store.PullOutDevice(subscriptionData.linkedAccount.LinkedCloudID, subscriptionData.linkedAccount.ID, device.ID)
 		if !ok {
@@ -133,22 +133,22 @@ func (s *SubscriptionManager) handleDevicesUnregistered(ctx context.Context, sub
 			DeviceIds: []string{device.ID},
 		})
 		if err != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot remove device %v from user: %w", device.ID, err))
+			errs = append(errs, fmt.Errorf("cannot remove device %v from user: %w", device.ID, err))
 		}
 		if err == nil && len(resp.GetDeviceIds()) != 1 {
-			errors = multierror.Append(errors, fmt.Errorf("cannot remove device %v from user", device.ID))
+			errs = append(errs, fmt.Errorf("cannot remove device %v from user", device.ID))
 		}
 		err = s.devicesSubscription.Delete(userID, device.ID)
 		if err != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot unregister device %v from resource projection: %w", device.ID, err))
+			errs = append(errs, fmt.Errorf("cannot unregister device %v from resource projection: %w", device.ID, err))
 		}
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 // handleDevicesOnline sets device online to resource aggregate and register device to projection.
 func (s *SubscriptionManager) handleDevicesOnline(ctx context.Context, d SubscriptionData, header events.EventHeader, devices events.DevicesOnline) error {
-	var errors *multierror.Error
+	var errs []error
 	for _, device := range devices {
 		_, err := s.raClient.UpdateDeviceMetadata(ctx, &commands.UpdateDeviceMetadataRequest{
 			DeviceId: device.ID,
@@ -164,16 +164,16 @@ func (s *SubscriptionManager) handleDevicesOnline(ctx context.Context, d Subscri
 			},
 		})
 		if err != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot set device %v to online: %w", device.ID, err))
+			errs = append(errs, fmt.Errorf("cannot set device %v to online: %w", device.ID, err))
 		}
 	}
 
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 // handleDevicesOffline sets device off to resource aggregate and unregister device to projection.
 func (s *SubscriptionManager) handleDevicesOffline(ctx context.Context, d SubscriptionData, header events.EventHeader, devices events.DevicesOffline) error {
-	var errors *multierror.Error
+	var errs []error
 	for _, device := range devices {
 		_, err := s.raClient.UpdateDeviceMetadata(ctx, &commands.UpdateDeviceMetadataRequest{
 			DeviceId: device.ID,
@@ -188,10 +188,10 @@ func (s *SubscriptionManager) handleDevicesOffline(ctx context.Context, d Subscr
 			},
 		})
 		if err != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot set device %v to offline: %w", device.ID, err))
+			errs = append(errs, fmt.Errorf("cannot set device %v to offline: %w", device.ID, err))
 		}
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func decodeError(err error) error {

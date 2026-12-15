@@ -7,8 +7,6 @@ import (
 	"crypto/x509"
 	"errors"
 	"time"
-
-	"github.com/hashicorp/go-multierror"
 )
 
 type (
@@ -127,17 +125,17 @@ func VerifyChain(chain []*x509.Certificate, capool *x509.CertPool, crlVerify CRL
 
 func VerifyChains(capool *x509.CertPool, crlVerify CRLVerification) func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
 	return func(_ [][]byte, chains [][]*x509.Certificate) error {
-		var errs *multierror.Error
+		var errs []error
 		for _, chain := range chains {
 			err := VerifyChain(chain, capool, crlVerify)
 			if err == nil {
 				return nil
 			}
-			errs = multierror.Append(errs, err)
+			errs = append(errs, err)
 		}
 		err := errors.New("empty chains")
-		if errs.ErrorOrNil() != nil {
-			err = errs
+		if len(errs) > 0 {
+			err = errors.Join(errs...)
 		}
 		return NewError(chains, err)
 	}

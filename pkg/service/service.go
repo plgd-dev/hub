@@ -5,11 +5,10 @@ import (
 	"os"
 	"os/signal"
 	"sync"
+	"sync/atomic"
 	"syscall"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/pkg/fn"
-	"go.uber.org/atomic"
 )
 
 type Service struct {
@@ -66,15 +65,15 @@ func (s *Service) Serve() error {
 	}
 	wg.Wait()
 	s.closeFn.Execute()
-	var errors *multierror.Error
+	var errs []error
 	for {
 		select {
 		case err := <-errCh:
 			if err != nil {
-				errors = multierror.Append(errors, err)
+				errs = append(errs, err)
 			}
 		default:
-			return errors.ErrorOrNil()
+			return errors.Join(errs...)
 		}
 	}
 }

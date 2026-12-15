@@ -8,16 +8,15 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/grpc-gateway/pb"
 	grpcSubscription "github.com/plgd-dev/hub/v2/grpc-gateway/subscription"
 	isEvents "github.com/plgd-dev/hub/v2/identity-store/events"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/commands"
 	"github.com/plgd-dev/hub/v2/test/config"
 	kitStrings "github.com/plgd-dev/kit/v2/strings"
-	"go.uber.org/atomic"
 )
 
 type SendEventFunc = func(e *pb.Event) error
@@ -134,18 +133,18 @@ func (s *Sub) initEvents(devices []string, hubID string) error {
 		s.initResourceChanged,
 		s.initPendingCommands,
 	}
-	var errors *multierror.Error
+	var errs []error
 	var validUntil time.Time
 	start := time.Now()
 	for _, f := range initEventFuncs {
 		err := f(devices, hubID, &validUntil)
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 		}
 	}
 	now := time.Now()
 	validUntil = now.Add(now.Sub(start) + s.expiration)
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func (s *Sub) Init(id string) error {
@@ -558,11 +557,7 @@ func NewSub(ctx context.Context, grpcClient pb.GrpcGatewayClient, send SendEvent
 	if expiration <= 0 {
 		expiration = time.Second * 60
 	}
-	var ctxAtomic atomic.Value
-	ctxAtomic.Store(ctx)
-
-	return &Sub{
-		ctx:                 ctxAtomic,
+	s := &Sub{
 		filter:              grpcSubscription.EventsFilterToBitmask(req.GetEventFilter()),
 		send:                send,
 		req:                 req,
@@ -574,4 +569,6 @@ func NewSub(ctx context.Context, grpcClient pb.GrpcGatewayClient, send SendEvent
 		deduplicateEvents:   make(map[string]deduplicateEvent),
 		devicesInitialized:  make(map[string]bool),
 	}
+	s.ctx.Store(ctx)
+	return s
 }

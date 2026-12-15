@@ -2,11 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/identity-store/persistence"
 	"github.com/plgd-dev/hub/v2/identity-store/persistence/cqldb"
 	"github.com/plgd-dev/hub/v2/identity-store/persistence/mongodb"
@@ -87,14 +87,14 @@ func newTestService(t *testing.T) (*Server, func()) {
 
 func (s *Server) cleanUp() error {
 	p := s.service.persistence
-	var errors *multierror.Error
+	var errs []error
 	if err := p.Clear(context.Background()); err != nil {
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
 	if err := p.Close(context.Background()); err != nil {
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func newTestDevice() *persistence.AuthorizedDevice {

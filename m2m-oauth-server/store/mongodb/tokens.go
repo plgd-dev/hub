@@ -2,10 +2,10 @@ package mongodb
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/m2m-oauth-server/pb"
 	"github.com/plgd-dev/hub/v2/m2m-oauth-server/store"
 	"github.com/plgd-dev/hub/v2/pkg/mongodb"
@@ -70,7 +70,7 @@ func toFilter(owner string, req *pb.GetTokensRequest) (filter bson.D, hint inter
 }
 
 func processCursor[T any](ctx context.Context, cr *mongo.Cursor, process store.Process[T]) error {
-	var errors *multierror.Error
+	var errs []error
 	iter := store.MongoIterator[T]{
 		Cursor: cr,
 	}
@@ -81,14 +81,14 @@ func processCursor[T any](ctx context.Context, cr *mongo.Cursor, process store.P
 		}
 		err := process(&stored)
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 			break
 		}
 	}
-	errors = multierror.Append(errors, iter.Err())
+	errs = append(errs, iter.Err())
 	errClose := cr.Close(ctx)
-	errors = multierror.Append(errors, errClose)
-	return errors.ErrorOrNil()
+	errs = append(errs, errClose)
+	return errors.Join(errs...)
 }
 
 func (s *Store) GetTokens(ctx context.Context, owner string, req *pb.GetTokensRequest, process store.ProcessTokens) error {

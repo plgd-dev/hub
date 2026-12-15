@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/go-coap/v3/message"
 	"github.com/plgd-dev/hub/v2/pkg/fsnotify"
 	"github.com/plgd-dev/hub/v2/pkg/log"
@@ -406,7 +405,7 @@ func (h *ResourceUpdater) applyConfigurationToResources(ctx context.Context, own
 	}
 	h.logger.Debugf("applied configuration created: %v", appliedConf)
 
-	var errs *multierror.Error
+	var errs []error
 	for _, cr := range confWithExecution.configuration.GetResources() {
 		href := cr.GetHref()
 		resourceID := &commands.ResourceId{Href: href, DeviceId: deviceID}
@@ -437,9 +436,9 @@ func (h *ResourceUpdater) applyConfigurationToResources(ctx context.Context, own
 		}
 		// the resource is not in queued status -> it was already updated by other goroutine -> skip
 		h.logger.Errorf("cannot update applied configuration resource: %w", err)
-		errs = multierror.Append(errs, err)
+		errs = append(errs, err)
 	}
-	return appliedConf, errs.ErrorOrNil()
+	return appliedConf, errors.Join(errs...)
 }
 
 func decodeContent(content *commands.Content) (interface{}, error) {
@@ -494,7 +493,7 @@ func (h *ResourceUpdater) applyConfigurationsByConditions(ctx context.Context, r
 	}
 
 	// apply configurations to resources
-	var errs *multierror.Error
+	var errs []error
 	for _, c := range confsWithConditions {
 		if len(c.configuration.GetResources()) == 0 {
 			h.logger.Debugf("no resources found for configuration(id:%v) for device %s", c.configuration.GetId(), deviceID)
@@ -508,10 +507,10 @@ func (h *ResourceUpdater) applyConfigurationsByConditions(ctx context.Context, r
 			continue
 		}
 		if errA != nil {
-			errs = multierror.Append(errs, errA)
+			errs = append(errs, errA)
 		}
 	}
-	return errs.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func isValidUUID(s string) bool {
@@ -697,15 +696,15 @@ func (h *ResourceUpdater) CancelPendingResourceUpdates(ctx context.Context) erro
 		return nil
 	}
 
-	var errs *multierror.Error
+	var errs []error
 	for _, ac := range pendingUpdates {
 		for _, res := range ac.GetResources() {
 			resourceID := &commands.ResourceId{DeviceId: ac.GetDeviceId(), Href: res.GetHref()}
 			err = h.cancelPendingResourceUpdate(ctx, resourceID, res.GetCorrelationId(), ac.GetConfigurationId().GetId())
-			errs = multierror.Append(errs, err)
+			errs = append(errs, err)
 		}
 	}
-	return errs.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func (h *ResourceUpdater) Close() error {

@@ -2,10 +2,10 @@ package mongodb
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"github.com/plgd-dev/hub/v2/pkg/strings"
 	"github.com/plgd-dev/hub/v2/snippet-service/pb"
@@ -152,22 +152,22 @@ func (s *Store) getConditionsByAggregation(ctx context.Context, owner, id string
 func (s *Store) GetConditions(ctx context.Context, owner string, query *pb.GetConditionsRequest, p store.Process[store.Condition]) error {
 	vf := pb.PartitionIDFilter(query.GetIdFilter())
 	confIdLatestFilter := strings.Unique(query.GetConfigurationIdFilter())
-	var errors *multierror.Error
+	var errs []error
 	if len(vf.All) > 0 || vf.IsEmpty() && len(confIdLatestFilter) == 0 {
 		err := s.getConditionsByID(ctx, owner, vf.All, p)
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
 
 	if len(vf.Latest) > 0 || len(confIdLatestFilter) > 0 {
 		err := s.getLatestConditions(ctx, owner, vf.Latest, query.GetConfigurationIdFilter(), p)
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
 
 	for id, vf := range vf.Versions {
 		err := s.getConditionsByAggregation(ctx, owner, id, vf, p)
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func (s *Store) DeleteConditions(ctx context.Context, owner string, query *pb.DeleteConditionsRequest) error {

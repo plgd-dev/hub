@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/fsnotify/fsnotify"
 	"github.com/plgd-dev/hub/v2/pkg/log"
-	"go.uber.org/atomic"
 )
 
 type Watcher struct {

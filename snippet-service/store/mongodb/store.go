@@ -2,9 +2,9 @@ package mongodb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/pkg/fsnotify"
 	"github.com/plgd-dev/hub/v2/pkg/log"
 	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
@@ -63,13 +63,13 @@ func New(ctx context.Context, cfg *Config, fileWatcher *fsnotify.Watcher, logger
 }
 
 func (s *Store) clearDatabases(ctx context.Context) error {
-	var errors *multierror.Error
 	collections := []string{conditionsCol, configurationsCol, appliedConfigurationsCol}
+	errs := make([]error, 0, len(collections))
 	for _, collection := range collections {
 		err := s.Collection(collection).Drop(ctx)
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func (s *Store) Close(ctx context.Context) error {

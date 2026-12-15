@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -10,7 +11,6 @@ import (
 	"github.com/plgd-dev/go-coap/v3/mux"
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/service"
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/test"
-	"go.uber.org/atomic"
 )
 
 type testRequestHandlerWithDelay struct {

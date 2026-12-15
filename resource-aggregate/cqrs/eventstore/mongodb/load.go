@@ -7,7 +7,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/internal/math"
 	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	pkgTime "github.com/plgd-dev/hub/v2/pkg/time"
@@ -204,27 +203,27 @@ func (r *queryResolver) check(aggregateID string, version uint64) bool {
 // Create mongodb find query to load events
 func (s *EventStore) loadEventsQuery(ctx context.Context, eh eventstore.Handler, queryResolver *queryResolver, queries []mongoQuery) error {
 	col := s.client().Database(s.DBName()).Collection(getEventCollectionName())
-	var errs *multierror.Error
+	var errs []error
 	for _, q := range queries {
 		iter, err := col.Find(ctx, q.filter, q.options)
 		if errors.Is(err, mongo.ErrNilDocument) {
 			continue
 		}
 		if err != nil {
-			errs = multierror.Append(errs, err)
+			errs = append(errs, err)
 			continue
 		}
 		i := newIterator(iter, queryResolver, s.dataUnmarshaler, s.LogDebugfFunc)
 		err = eh.Handle(ctx, i)
 		if err != nil {
-			errs = multierror.Append(errs, err)
+			errs = append(errs, err)
 		}
 		err = iter.Close(ctx)
 		if err != nil {
-			errs = multierror.Append(errs, err)
+			errs = append(errs, err)
 		}
 	}
-	return errs.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func (r *queryResolver) toMongoQuery(maxVersionKey string) (filter bson.M, hint bson.D) {
@@ -270,23 +269,23 @@ func (s *EventStore) loadEvents(ctx context.Context, versionQueries []eventstore
 		normalizedVersionQueries[query.GroupID] = append(normalizedVersionQueries[query.GroupID], query)
 	}
 
-	var errors *multierror.Error
+	var errs []error
 	for _, queries := range normalizedVersionQueries {
 		queryResolver := newQueryResolver(op)
 		for _, q := range queries {
 			err := queryResolver.set(q)
 			if err != nil {
-				errors = multierror.Append(errors, fmt.Errorf("cannot load events version for query('%+v'): %w", q, err))
+				errs = append(errs, fmt.Errorf("cannot load events version for query('%+v'): %w", q, err))
 				continue
 			}
 		}
 		err := s.loadMongoQuery(ctx, eh, queryResolver, maxVersionKey)
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 			continue
 		}
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 // LoadFromVersion loads aggregates events from version.
@@ -502,12 +501,12 @@ func (s *EventStore) LoadFromSnapshot(ctx context.Context, queries []eventstore.
 
 	normalizeQuery := normalizeSnapshotQuery(queries)
 
-	var errors *multierror.Error
+	var errs []error
 	for groupID, queries := range normalizeQuery {
 		err := s.loadFromSnapshot(ctx, groupID, queries, eventHandler)
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 		}
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }

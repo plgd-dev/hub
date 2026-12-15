@@ -3,8 +3,8 @@ package mongodb
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 
-	"github.com/hashicorp/go-multierror"
 	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -24,12 +24,12 @@ func NewStore(ctx context.Context, cfg pkgMongo.Config, tls *tls.Config, tracerP
 }
 
 func (s *Store) clearDatabases(ctx context.Context) error {
-	var errors *multierror.Error
+	var errs []error
 	if err := s.Collection(resLinkedAccountCName).Drop(ctx); err != nil {
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
 	if err := s.Collection(resLinkedCloudCName).Drop(ctx); err != nil {
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }

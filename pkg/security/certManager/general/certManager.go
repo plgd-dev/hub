@@ -11,9 +11,9 @@ import (
 	"net/url"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/pkg/config/property/urischeme"
 	"github.com/plgd-dev/hub/v2/pkg/fn"
 	"github.com/plgd-dev/hub/v2/pkg/fsnotify"
@@ -23,7 +23,6 @@ import (
 	pkgTime "github.com/plgd-dev/hub/v2/pkg/time"
 	"github.com/plgd-dev/kit/v2/security"
 	"go.opentelemetry.io/otel/trace"
-	"go.uber.org/atomic"
 )
 
 // Config provides configuration of a file based Server Certificate manager
@@ -308,19 +307,19 @@ func (a *CertManager) loadCertsLocked() (bool, error) {
 }
 
 func loadCAs(caPool []urischeme.URIScheme) (cas []*x509.Certificate, tlsCAPoolMinNotAfter time.Time, hash []byte, err error) {
-	var errors *multierror.Error
+	var errs []error
 	tlsCAPoolMinNotAfter = pkgTime.MaxTime
 	now := time.Now()
 	h := sha256.New()
 	for _, ca := range caPool {
 		data, err := ca.Read()
 		if err != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot load CA from '%v': %w", ca.FilePath(), err))
+			errs = append(errs, fmt.Errorf("cannot load CA from '%v': %w", ca.FilePath(), err))
 			continue
 		}
 		certs, err := pkgX509.ParseX509(data)
 		if err != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot load CA from '%v': %w", ca.FilePath(), err))
+			errs = append(errs, fmt.Errorf("cannot load CA from '%v': %w", ca.FilePath(), err))
 			continue
 		}
 		for _, c := range certs {
@@ -335,8 +334,8 @@ func loadCAs(caPool []urischeme.URIScheme) (cas []*x509.Certificate, tlsCAPoolMi
 			cas = append(cas, c)
 		}
 	}
-	if errors.ErrorOrNil() != nil {
-		return nil, time.Time{}, nil, errors.ErrorOrNil()
+	if len(errs) > 0 {
+		return nil, time.Time{}, nil, errors.Join(errs...)
 	}
 	return cas, tlsCAPoolMinNotAfter, h.Sum(nil), nil
 }

@@ -98,6 +98,16 @@ linters:
     - wrapcheck        # Checks that errors returned from external packages are wrapped
     - wsl              # Whitespace Linter - Forces you to use empty lines!
   settings:
+    gomodguard_v2:
+      blocked:
+        - module: github.com/hashicorp/go-multierror
+          recommendations:
+            - errors
+          reason: "Use errors.Join from the standard library."
+        - module: go.uber.org/atomic
+          recommendations:
+            - sync/atomic
+          reason: "Use sync/atomic from the standard library."
     gocyclo:
       min-complexity: 15
     gosec:

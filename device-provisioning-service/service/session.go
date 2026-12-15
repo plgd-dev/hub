@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -18,7 +19,6 @@ import (
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/store"
 	"github.com/plgd-dev/hub/v2/pkg/log"
 	"github.com/plgd-dev/hub/v2/pkg/net/coap"
-	"go.uber.org/atomic"
 )
 
 // Session represents a setup of connection
@@ -26,7 +26,7 @@ type Session struct {
 	server                    *Service
 	coapConn                  mux.Conn
 	chains                    [][]*x509.Certificate
-	deviceID                  atomic.String
+	deviceID                  atomic.Value // string
 	err                       error
 	enrollmentGroup           *EnrollmentGroup
 	manufacturerCertificateID string
@@ -96,7 +96,8 @@ func (s *Session) RemoteAddr() net.Addr {
 }
 
 func (s *Session) DeviceID() string {
-	return s.deviceID.Load()
+	deviceID, _ := s.deviceID.Load().(string)
+	return deviceID
 }
 
 func (s *Session) SetDeviceID(deviceID string) {

@@ -9,7 +9,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/grpc-gateway/pb"
 	kitNetGrpc "github.com/plgd-dev/hub/v2/pkg/net/grpc"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/commands"
@@ -106,11 +105,11 @@ func (c *Client) insertSubscription(id string, s subscription) {
 }
 
 func (c *Client) Close() error {
-	var errors *multierror.Error
+	var errs []error
 	for _, s := range c.popSubscriptions() {
 		wait, err := s.Cancel()
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 			continue
 		}
 		wait()
@@ -118,11 +117,11 @@ func (c *Client) Close() error {
 	if c.conn != nil {
 		err := c.conn.Close()
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 		}
 	}
 
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 // GetDevicesViaCallback returns devices. JWT token must be stored in context for grpc call.

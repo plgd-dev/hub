@@ -9,7 +9,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/grpc-gateway/pb"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/commands"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/events"
@@ -123,15 +122,15 @@ func (s *ResourceSubscription) ID() string {
 }
 
 func (s *ResourceSubscription) cancelAndHandleError(err error) {
-	var errors *multierror.Error
+	var errs []error
 	if err != nil {
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
 	if _, err := s.Cancel(); err != nil {
-		errors = multierror.Append(errors, fmt.Errorf("failed to cancel resource subscription: %w", err))
+		errs = append(errs, fmt.Errorf("failed to cancel resource subscription: %w", err))
 	}
-	if errors.ErrorOrNil() != nil {
-		s.closeErrorHandler.Error(errors)
+	if len(errs) > 0 {
+		s.closeErrorHandler.Error(errors.Join(errs...))
 	}
 }
 

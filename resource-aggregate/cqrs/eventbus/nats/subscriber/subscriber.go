@@ -8,7 +8,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hashicorp/go-multierror"
 	nats "github.com/nats-io/nats.go"
 	"github.com/plgd-dev/hub/v2/pkg/fn"
 	"github.com/plgd-dev/hub/v2/pkg/log"
@@ -205,13 +204,13 @@ func (s *Subscriber) newObservation(subscriptionID string, eh eventbus.Handler) 
 }
 
 func (o *Observer) cleanUp(topics map[string]bool) (map[string]bool, error) {
-	var errors *multierror.Error
+	var errs []error
 	var unsetTopics bool
 	for topic, sub := range o.subs {
 		if _, ok := topics[topic]; !ok {
 			err := sub.Unsubscribe()
 			if err != nil {
-				errors = multierror.Append(errors, err)
+				errs = append(errs, err)
 			}
 			delete(o.subs, topic)
 			unsetTopics = true
@@ -219,7 +218,7 @@ func (o *Observer) cleanUp(topics map[string]bool) (map[string]bool, error) {
 	}
 	if unsetTopics {
 		if err := o.conn.Flush(); err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 		}
 	}
 	newSubs := make(map[string]bool)
@@ -229,8 +228,8 @@ func (o *Observer) cleanUp(topics map[string]bool) (map[string]bool, error) {
 		}
 	}
 
-	if errors.ErrorOrNil() != nil {
-		return nil, fmt.Errorf("cannot unsubscribe from topics: %w", errors)
+	if len(errs) > 0 {
+		return nil, fmt.Errorf("cannot unsubscribe from topics: %w", errors.Join(errs...))
 	}
 	return newSubs, nil
 }
@@ -251,12 +250,12 @@ func (o *Observer) SetTopics(_ context.Context, topics []string) error {
 	}
 
 	cleanUpAfterError := func(err error) error {
-		var errors *multierror.Error
-		errors = multierror.Append(errors, fmt.Errorf("cannot subscribe to topics: %w", err))
+		var errs []error
+		errs = append(errs, fmt.Errorf("cannot subscribe to topics: %w", err))
 		if _, err := o.cleanUp(make(map[string]bool)); err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 		}
-		return errors.ErrorOrNil()
+		return errors.Join(errs...)
 	}
 
 	for topic := range newTopicsForSub {

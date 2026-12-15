@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"time"
 
 	"github.com/plgd-dev/hub/v2/certificate-authority/pb"
@@ -12,7 +13,6 @@ import (
 	"github.com/plgd-dev/hub/v2/pkg/fn"
 	"github.com/plgd-dev/hub/v2/pkg/fsnotify"
 	"github.com/plgd-dev/hub/v2/pkg/log"
-	"go.uber.org/atomic"
 )
 
 // CertificateAuthorityServer handles incoming requests.

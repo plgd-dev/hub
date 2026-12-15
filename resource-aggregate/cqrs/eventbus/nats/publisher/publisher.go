@@ -10,7 +10,6 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/hashicorp/go-multierror"
 	nats "github.com/nats-io/nats.go"
 	isEvents "github.com/plgd-dev/hub/v2/identity-store/events"
 	"github.com/plgd-dev/hub/v2/pkg/fn"
@@ -243,20 +242,20 @@ func (p *Publisher) Publish(ctx context.Context, topics []string, groupID, aggre
 		return errors.New("could not marshal event: " + err.Error())
 	}
 
-	var errors *multierror.Error
+	var errs []error
 	for _, t := range topics {
 		err = p.PublishData(t, eData)
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 		}
 	}
 
 	err = p.Flush(ctx)
 	if err != nil {
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
 
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func (p *Publisher) PublishData(subj string, data []byte) error {

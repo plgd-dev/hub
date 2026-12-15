@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"crypto/tls"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -20,7 +21,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace/noop"
-	"go.uber.org/atomic"
 )
 
 func TestNew(t *testing.T) {
@@ -280,7 +280,7 @@ func TestOnClientInactivityCustomTCP(t *testing.T) {
 	var numInactiveClients atomic.Int32
 	closeChan := make(chan struct{}, 2)
 	got, err := New(ctx, cfg, router, fileWatcher, logger, noop.NewTracerProvider(), WithOnInactivityConnection(func(conn mux.Conn) {
-		numInactiveClients.Inc()
+		numInactiveClients.Add(1)
 		errC := conn.Close()
 		require.NoError(t, errC)
 	}), WithOnNewConnection(func(conn mux.Conn) {
@@ -351,7 +351,7 @@ func TestOnClientInactivityCustomUDP(t *testing.T) {
 	var numInactiveClients atomic.Int32
 	closeChan := make(chan struct{}, 2)
 	got, err := New(ctx, cfg, router, fileWatcher, logger, noop.NewTracerProvider(), WithOnInactivityConnection(func(conn mux.Conn) {
-		numInactiveClients.Inc()
+		numInactiveClients.Add(1)
 		errC := conn.Close()
 		require.NoError(t, errC)
 	}), WithOnNewConnection(func(conn mux.Conn) {

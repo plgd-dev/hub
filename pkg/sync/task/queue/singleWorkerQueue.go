@@ -3,8 +3,7 @@ package queue
 import (
 	"container/list"
 	"sync"
-
-	"go.uber.org/atomic"
+	"sync/atomic"
 )
 
 type oneWorkerQueue struct {

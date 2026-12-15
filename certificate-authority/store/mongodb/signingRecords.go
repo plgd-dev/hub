@@ -5,7 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/certificate-authority/pb"
 	"github.com/plgd-dev/hub/v2/certificate-authority/store"
 	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
@@ -103,7 +102,7 @@ func (s *Store) DeleteSigningRecords(ctx context.Context, owner string, query *s
 	}
 	res, err := s.Collection(signingRecordsCol).DeleteMany(ctx, toSigningRecordsQueryFilter(owner, &q))
 	if err != nil {
-		return -1, multierror.Append(ErrCannotRemoveSigningRecord, err)
+		return -1, errors.Join(ErrCannotRemoveSigningRecord, err)
 	}
 	return res.DeletedCount, nil
 }
@@ -115,7 +114,7 @@ func (s *Store) DeleteNonDeviceExpiredRecords(ctx context.Context, now time.Time
 		store.DeviceIDKey: bson.M{pkgMongo.Exists: false},
 	})
 	if err != nil {
-		return -1, multierror.Append(ErrCannotRemoveSigningRecord, err)
+		return -1, errors.Join(ErrCannotRemoveSigningRecord, err)
 	}
 	return res.DeletedCount, nil
 }

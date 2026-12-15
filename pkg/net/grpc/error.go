@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hashicorp/go-multierror"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 	"google.golang.org/protobuf/types/known/anypb"
@@ -56,8 +55,8 @@ func errToStatus(err error) *status.Status {
 // ErrToGrpcStatus converts error to grpc status.
 func ErrToGrpcStatus(a interface{}) *status.Status {
 	switch val := a.(type) {
-	case *multierror.Error:
-		for _, err := range val.Errors {
+	case interface{ Unwrap() []error }:
+		for _, err := range val.Unwrap() {
 			if s := ErrToGrpcStatus(err); s != nil {
 				return s
 			}
