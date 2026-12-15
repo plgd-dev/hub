@@ -222,8 +222,8 @@ github.com/pkg/errors v0.8.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINE
 github.com/pkg/errors v0.9.1/go.mod h1:bwawxfHBFNV+L2hUp1rHADufV3IMtnDRdf1r5NINEl0=
 github.com/pkg/profile v1.7.0 h1:hnbDkaNWPCLMO9wGLdBFTIZvzDrDfBM2072E1S9gJkA=
 github.com/pkg/profile v1.7.0/go.mod h1:8Uer0jas47ZQMJ7VD+OHknK4YDY07LPUC6dEvqDjvNo=
-github.com/plgd-dev/device/v2 v2.6.1-0.20261215093601-c088b4e7cb72 h1:wkYscssCtoGiWDwqDx2lbhY3gYfhSl6Q60pgySGfVSc=
-github.com/plgd-dev/device/v2 v2.6.1-0.20261215093601-c088b4e7cb72/go.mod h1:gh0TJsgA7ip42eL3yYiY62bGHdw7DQrLBwa4OagdiS4=
+github.com/plgd-dev/device/v2 v2.6.1-0.20261215120713-2ed58d4fb5f6 h1:TBpz4ePAw9yz6X2IvN8NVVbnA5csBoApcOaEO64zwlI=
+github.com/plgd-dev/device/v2 v2.6.1-0.20261215120713-2ed58d4fb5f6/go.mod h1:gh0TJsgA7ip42eL3yYiY62bGHdw7DQrLBwa4OagdiS4=
 github.com/plgd-dev/go-coap/v2 v2.0.4-0.20200819112225-8eb712b901bc/go.mod h1:+tCi9Q78H/orWRtpVWyBgrr4vKFo2zYtbbxUllerBp4=
 github.com/plgd-dev/go-coap/v2 v2.4.1-0.20210517130748-95c37ac8e1fa/go.mod h1:rA7fc7ar+B/qa+Q0hRqv7yj/EMtIlmo1l7vkQGSrHPU=
 github.com/plgd-dev/go-coap/v3 v3.9.3-0.20261213180848-7926c284a92d h1:UWdffil0DF8453jVyrXQip1gqxonU7i5WMhJql2cwho=
