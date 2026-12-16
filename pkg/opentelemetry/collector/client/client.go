@@ -2,9 +2,9 @@ package client
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/pkg/fn"
 	"github.com/plgd-dev/hub/v2/pkg/fsnotify"
 	"github.com/plgd-dev/hub/v2/pkg/log"
@@ -41,21 +41,21 @@ func (c *Client) GetTracerProvider() trace.TracerProvider {
 }
 
 func (c *Client) close(ctx context.Context) error {
-	var errors *multierror.Error
+	var errs []error
 	if c.tracerProvider != nil {
 		err := c.tracerProvider.Shutdown(ctx)
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 		}
 	}
 	if c.client != nil {
 		err := c.client.Close()
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 		}
 	}
 	c.closeFunc.Execute()
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func (c *Client) Close() {

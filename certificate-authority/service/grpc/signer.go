@@ -37,7 +37,7 @@ func checkCertificatePrivateKey(cert []*x509.Certificate, priv *ecdsa.PrivateKey
 	x509Cert := cert[0]
 	switch pub := x509Cert.PublicKey.(type) {
 	case *ecdsa.PublicKey:
-		if pub.X.Cmp(priv.X) != 0 || pub.Y.Cmp(priv.Y) != 0 {
+		if !pub.Equal(priv.Public()) {
 			return errors.New("private key does not match public key")
 		}
 	default:

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"github.com/plgd-dev/hub/v2/pkg/strings"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/cqrs/eventstore"
 	"go.mongodb.org/mongo-driver/bson"
@@ -38,7 +39,7 @@ func (s *EventStore) LoadDeviceMetadataByServiceIDs(ctx context.Context, service
 		filterService = append(filterService, bson.D{{Key: serviceIDKey, Value: q}, {Key: isActiveKey, Value: true}})
 	}
 	filter := bson.M{
-		"$or": filterService,
+		pkgMongo.Or: filterService,
 	}
 	col := s.client().Database(s.DBName()).Collection(getEventCollectionName())
 	iter, err := col.Find(ctx, filter, opts)

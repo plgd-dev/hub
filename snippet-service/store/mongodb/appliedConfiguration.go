@@ -179,33 +179,32 @@ func (s *Store) UpdateAppliedConfigurationResource(ctx context.Context, owner st
 
 	const matchFoundKey = "__matchFound"
 	updatedTimestamp := time.Now().UnixNano()
-	update := mongo.Pipeline{
-		// check if we have a resource with the given href and status
-		bson.D{{Key: mongodb.Set, Value: bson.M{
-			matchFoundKey: bson.M{"$gt": bson.A{
-				bson.M{
-					"$size": bson.M{
-						"$filter": bson.M{
-							"input": "$" + pb.ResourcesKey,
-							"as":    "elem",
-							"cond":  matchResourceCond("elem"),
-						},
+	update := make(mongo.Pipeline, 0, 4)
+	// check if we have a resource with the given href and status
+	update = append(update, bson.D{{Key: mongodb.Set, Value: bson.M{
+		matchFoundKey: bson.M{"$gt": bson.A{
+			bson.M{
+				"$size": bson.M{
+					mongodb.Filter: bson.M{
+						inputKey: "$" + pb.ResourcesKey,
+						"as":     "elem",
+						condKey:  matchResourceCond("elem"),
 					},
-				}, 0,
-			}},
-		}}},
-	}
+				},
+			}, 0,
+		}},
+	}}})
 	// replace the resource with the new one
 	update = append(update, bson.D{{Key: mongodb.Set, Value: bson.M{
 		pb.ResourcesKey: bson.M{
 			"$map": bson.M{
-				"input": "$" + pb.ResourcesKey,
-				"as":    "elem",
+				inputKey: "$" + pb.ResourcesKey,
+				"as":     "elem",
 				"in": bson.M{
-					"$cond": bson.M{
-						"if":   matchResourceCond("elem"),
-						"then": query.Resource,
-						"else": "$$elem",
+					mongodb.Cond: bson.M{
+						"if":    matchResourceCond("elem"),
+						thenKey: query.Resource,
+						elseKey: "$$elem",
 					},
 				},
 			},
@@ -215,26 +214,26 @@ func (s *Store) UpdateAppliedConfigurationResource(ctx context.Context, owner st
 	// update the timestamp and the condition relation if we have a matched resource
 	set := bson.M{
 		pb.TimestampKey: bson.M{
-			"$cond": bson.M{
-				"if":   "$" + matchFoundKey,
-				"then": updatedTimestamp,
-				"else": "$" + pb.TimestampKey,
+			mongodb.Cond: bson.M{
+				"if":    "$" + matchFoundKey,
+				thenKey: updatedTimestamp,
+				elseKey: "$" + pb.TimestampKey,
 			},
 		},
 	}
 	if query.AppliedCondition != nil {
 		set[pb.ConditionLinkIDKey] = bson.M{
-			"$cond": bson.M{
-				"if":   "$" + matchFoundKey,
-				"then": query.AppliedCondition.GetId(),
-				"else": "$" + pb.ConditionLinkIDKey,
+			mongodb.Cond: bson.M{
+				"if":    "$" + matchFoundKey,
+				thenKey: query.AppliedCondition.GetId(),
+				elseKey: "$" + pb.ConditionLinkIDKey,
 			},
 		}
 		set[pb.ConditionLinkVersionKey] = bson.M{
-			"$cond": bson.M{
-				"if":   "$" + matchFoundKey,
-				"then": query.AppliedCondition.GetVersion(),
-				"else": "$" + pb.ConditionLinkVersionKey,
+			mongodb.Cond: bson.M{
+				"if":    "$" + matchFoundKey,
+				thenKey: query.AppliedCondition.GetVersion(),
+				elseKey: "$" + pb.ConditionLinkVersionKey,
 			},
 		}
 	}
@@ -283,18 +282,17 @@ func (s *Store) GetPendingAppliedConfigurationResourceUpdates(ctx context.Contex
 		andCond = append(andCond, bson.M{"$gt": bson.A{"$$this." + pb.ValidUntil, 0}})
 		andCond = append(andCond, bson.M{"$lte": bson.A{"$$this." + pb.ValidUntil, validUntil}})
 	}
-	pl := mongo.Pipeline{
-		bson.D{{Key: mongodb.Match, Value: bson.M{
-			pb.ResourcesKey: bson.M{
-				"$elemMatch": match,
-			},
-		}}},
-	}
+	pl := make(mongo.Pipeline, 0, 2)
+	pl = append(pl, bson.D{{Key: mongodb.Match, Value: bson.M{
+		pb.ResourcesKey: bson.M{
+			"$elemMatch": match,
+		},
+	}}})
 	pl = append(pl, bson.D{{Key: mongodb.Set, Value: bson.M{
 		pb.ResourcesKey: bson.M{
-			"$filter": bson.M{
-				"input": "$" + pb.ResourcesKey,
-				"cond": bson.M{
+			mongodb.Filter: bson.M{
+				inputKey: "$" + pb.ResourcesKey,
+				condKey: bson.M{
 					mongodb.And: andCond,
 				},
 			},

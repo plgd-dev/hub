@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"hash/crc64"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/google/uuid"
@@ -19,7 +20,6 @@ import (
 	"github.com/plgd-dev/hub/v2/resource-aggregate/events"
 	kitSync "github.com/plgd-dev/kit/v2/sync"
 	"go.opentelemetry.io/otel/trace"
-	"go.uber.org/atomic"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 )
@@ -54,7 +54,7 @@ func NewDeviceSubscriptionHandlers(operations Operations) *DeviceSubscriptionHan
 	}
 }
 
-func (h *DeviceSubscriptionHandlers) wantToProcessEvent(key uint64, eventVersion uint64, fromDB bool) bool {
+func (h *DeviceSubscriptionHandlers) wantToProcessEvent(key, eventVersion uint64, fromDB bool) bool {
 	h.mutex.Lock()
 	defer h.mutex.Unlock()
 
@@ -284,10 +284,10 @@ func (s *DeviceSubscriber) reconnect() {
 		case setHandlerReq = <-s.setHandlerChan:
 			wantToSetPendingCommandsHandler = true
 			pendingCommandsHandler = setHandlerReq.h
-			runOnce := atomic.NewBool(true)
+			var spanApplied atomic.Bool
 			getContext = func() (context.Context, context.CancelFunc) {
 				ctx, cancel := s.getContext()
-				if runOnce.CompareAndSwap(true, false) {
+				if spanApplied.CompareAndSwap(false, true) {
 					span := trace.SpanFromContext(setHandlerReq.ctx)
 					return trace.ContextWithSpan(ctx, span), cancel
 				}

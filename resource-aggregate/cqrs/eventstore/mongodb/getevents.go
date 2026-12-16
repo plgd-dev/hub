@@ -5,7 +5,6 @@ import (
 	"errors"
 	"time"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/cqrs/eventstore"
 	"github.com/plgd-dev/kit/v2/strings"
 	"go.mongodb.org/mongo-driver/bson"
@@ -172,13 +171,13 @@ func (s *EventStore) GetEvents(ctx context.Context, queries []eventstore.GetEven
 		return s.getEvents(ctx, "", nil, timestamp, eventHandler)
 	}
 
-	var errors *multierror.Error
+	var errs []error
 	for groupID, filter := range eventFilter.DeviceIds {
 		s.LogDebugfFunc("GroupID: %v, all: %v #resourceIds: %v", groupID, filter.All, len(filter.ResourceIds))
 		err := s.getEvents(ctx, groupID, queries, timestamp, eventHandler)
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 		}
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }

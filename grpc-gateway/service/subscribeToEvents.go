@@ -7,7 +7,6 @@ import (
 	"io"
 	"sync"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/grpc-gateway/pb"
 	"github.com/plgd-dev/hub/v2/grpc-gateway/subscription"
 	"github.com/plgd-dev/hub/v2/pkg/log"
@@ -85,12 +84,12 @@ func (s *subscriptions) cancelSubscription(req *pb.SubscribeToEvents) error {
 	if !ok {
 		err := fmt.Errorf("cannot cancel subscription('%v'): %w", req.GetCancelSubscription().GetSubscriptionId(), ErrNotFound)
 		err2 := s.send(NewOperationProcessed(req.GetCancelSubscription().GetSubscriptionId(), req.GetCorrelationId(), pb.Event_OperationProcessed_ErrorStatus_NOT_FOUND, err.Error()))
-		var errors *multierror.Error
-		errors = multierror.Append(errors, err)
+		var errs []error
+		errs = append(errs, err)
 		if err2 != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot send operation processed event for subscription('%v'): %w", req.GetCancelSubscription().GetSubscriptionId(), err2))
+			errs = append(errs, fmt.Errorf("cannot send operation processed event for subscription('%v'): %w", req.GetCancelSubscription().GetSubscriptionId(), err2))
 		}
-		return errors.ErrorOrNil()
+		return errors.Join(errs...)
 	}
 	delete(s.subs, req.GetCancelSubscription().GetSubscriptionId())
 	err := sub.Close()

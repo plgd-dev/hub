@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/plgd-dev/hub/v2/internal/math"
+	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/cqrs/eventstore/maintenance"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -51,7 +52,7 @@ func (s *EventStore) Insert(ctx context.Context, task maintenance.Task) error {
 			},
 		},
 		bson.M{
-			"$set": record,
+			pkgMongo.Set: record,
 		},
 		&opts,
 	)

@@ -9,6 +9,7 @@ import (
 
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/store"
 	"github.com/plgd-dev/hub/v2/pkg/log"
+	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -30,7 +31,7 @@ type bulkWriter struct {
 	wg     sync.WaitGroup
 }
 
-func newBulkWriter(col *mongo.Collection, documentLimit uint16, throttleTime time.Duration, flushTimeout time.Duration, logger log.Logger) *bulkWriter {
+func newBulkWriter(col *mongo.Collection, documentLimit uint16, throttleTime, flushTimeout time.Duration, logger log.Logger) *bulkWriter {
 	r := &bulkWriter{
 		col:           col,
 		documentLimit: documentLimit,
@@ -77,13 +78,13 @@ func getProvisioningRecordCreationDate(defaultTime time.Time, provisionedDevice 
 	return ret
 }
 
-func setValueByDate(key, datePath string, dateOperator string, date int64, value interface{}) bson.M {
+func setValueByDate(key, datePath, dateOperator string, date int64, value interface{}) bson.M {
 	return bson.M{
-		"$set": bson.M{
+		pkgMongo.Set: bson.M{
 			key: bson.M{
 				"$ifNull": bson.A{
 					bson.M{
-						"$cond": bson.M{
+						pkgMongo.Cond: bson.M{
 							"if": bson.M{
 								dateOperator: bson.A{"$" + datePath, date},
 							},
@@ -103,7 +104,7 @@ func updateProvisioningRecord(provisionedDevice *store.ProvisioningRecord) []bso
 		creationDate = getProvisioningRecordCreationDate(time.Now(), provisionedDevice)
 	}
 	ret := []bson.M{
-		{"$set": bson.M{
+		{pkgMongo.Set: bson.M{
 			"_id":                      provisionedDevice.GetId(),
 			store.EnrollmentGroupIDKey: provisionedDevice.GetEnrollmentGroupId(),
 			store.DeviceIDKey:          provisionedDevice.GetDeviceId(),
@@ -252,7 +253,7 @@ func (b *bulkWriter) bulkWrite() (int, error) {
 	}
 	ctx := context.Background()
 	if b.flushTimeout != 0 {
-		ctx1, cancel := context.WithTimeout(context.Background(), b.flushTimeout)
+		ctx1, cancel := context.WithTimeout(ctx, b.flushTimeout)
 		defer cancel()
 		ctx = ctx1
 	}

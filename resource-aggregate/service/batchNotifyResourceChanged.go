@@ -2,9 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/pkg/net/grpc"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/commands"
 	"google.golang.org/grpc/codes"
@@ -20,20 +20,20 @@ func (r RequestHandler) BatchNotifyResourceChanged(ctx context.Context, request 
 		return nil, grpc.ForwardErrorf(codes.InvalidArgument, "cannot process batch  notify resource changed: invalid userID: %v", err)
 	}
 
-	var errors *multierror.Error
+	var errs []error
 	for _, notify := range request.GetBatch() {
 		err := r.validateAccessToDeviceWithOwner(ctx, notify.GetResourceId().GetDeviceId(), owner)
 		if err != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot notify resource changed %v: %w", notify.GetResourceId().ToString(), err))
+			errs = append(errs, fmt.Errorf("cannot notify resource changed %v: %w", notify.GetResourceId().ToString(), err))
 			continue
 		}
 		err = r.notifyResourceChanged(ctx, notify, userID, owner)
 		if err != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot notify resource changed %v: %w", notify.GetResourceId().ToString(), err))
+			errs = append(errs, fmt.Errorf("cannot notify resource changed %v: %w", notify.GetResourceId().ToString(), err))
 		}
 	}
-	if errors.ErrorOrNil() != nil {
-		return nil, grpc.ForwardErrorf(codes.InvalidArgument, "cannot process batch notify resource changed: %w", errors)
+	if len(errs) > 0 {
+		return nil, grpc.ForwardErrorf(codes.InvalidArgument, "cannot process batch notify resource changed: %w", errors.Join(errs...))
 	}
 	auditContext := commands.NewAuditContext(userID, "", owner)
 	return &commands.BatchNotifyResourceChangedResponse{

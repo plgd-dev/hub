@@ -62,35 +62,44 @@ func testValidateResp(t *testing.T, test testEl, resp *pool.Message) {
 	}
 	body, err := io.ReadAll(resp.Body())
 	require.NoError(t, err)
-	if contentType, err := resp.ContentFormat(); err == nil {
-		switch contentType {
-		case message.AppCBOR, message.AppOcfCbor:
-			n := reflect.New(reflect.TypeOf(test.out.payload)).Interface()
-			err := cbor.Decode(body, n)
-			require.NoError(t, err)
-			if !assert.Equal(t, test.out.payload, reflect.ValueOf(n).Elem().Interface()) {
-				t.Fatal()
-			}
-		default:
-			t.Fatalf("Output payload %v is invalid, expected %v", body, test.out.payload)
-		}
-	} else {
-		// https://tools.ietf.org/html/rfc7252#section-5.5.2
-		if v, ok := test.out.payload.(string); ok {
-			require.Contains(t, string(body), v)
-		} else {
-			t.Fatalf("Output payload %v is invalid, expected %v", body, test.out.payload)
-		}
-	}
+	testValidateRespPayload(t, test.out.payload, resp, body)
+	testValidateRespQueries(t, test.out.queries, resp)
+}
 
-	if len(test.out.queries) > 0 {
-		queries, err := resp.Options().Queries()
+func testValidateRespPayload(t *testing.T, payload interface{}, resp *pool.Message, body []byte) {
+	contentType, err := resp.ContentFormat()
+	if err != nil {
+		// https://tools.ietf.org/html/rfc7252#section-5.5.2
+		v, ok := payload.(string)
+		if !ok {
+			t.Fatalf("Output payload %v is invalid, expected %v", body, payload)
+		}
+		require.Contains(t, string(body), v)
+		return
+	}
+	switch contentType {
+	case message.AppCBOR, message.AppOcfCbor:
+		n := reflect.New(reflect.TypeOf(payload)).Interface()
+		err := cbor.Decode(body, n)
 		require.NoError(t, err)
-		require.Len(t, queries, len(test.out.queries))
-		for idx := range queries {
-			if queries[idx] != test.out.queries[idx] {
-				t.Fatalf("Invalid query %v, expected %v", queries[idx], test.out.queries[idx])
-			}
+		if !assert.Equal(t, payload, reflect.ValueOf(n).Elem().Interface()) {
+			t.Fatal()
+		}
+	default:
+		t.Fatalf("Output payload %v is invalid, expected %v", body, payload)
+	}
+}
+
+func testValidateRespQueries(t *testing.T, expected []string, resp *pool.Message) {
+	if len(expected) == 0 {
+		return
+	}
+	queries, err := resp.Options().Queries()
+	require.NoError(t, err)
+	require.Len(t, queries, len(expected))
+	for idx := range queries {
+		if queries[idx] != expected[idx] {
+			t.Fatalf("Invalid query %v, expected %v", queries[idx], expected[idx])
 		}
 	}
 }
@@ -366,8 +375,9 @@ func makeTestCoapHandler(t *testing.T) func(w *responsewriter.ResponseWriter[*co
 			respOptions := message.Options{
 				message.Option{ID: message.ETag, Value: []byte(TestETag)},
 			}
-			_, err = r.Options().Observe()
-			if err == nil {
+			// Only a registration is answered with Observe; the response to a
+			// deregistration is a plain response (RFC 7641 section 3.6).
+			if obs, errObs := r.Options().Observe(); errObs == nil && obs == 0 {
 				respOptions, _, _ = respOptions.AddUint32(make([]byte, 10), message.Observe, 12345)
 			}
 			etag, err := r.ETag()
@@ -424,6 +434,61 @@ func WithTLSConfig(tlsConfig *tls.Config) option {
 	})
 }
 
+// testGenerateTLSConfig returns a client TLS configuration with a certificate signed by the test root CA.
+func testGenerateTLSConfig(t *testing.T, deviceID string, identityCert bool, validTo time.Time) *tls.Config {
+	signerCert, err := pkgX509.ReadX509(os.Getenv("TEST_ROOT_CA_CERT"))
+	require.NoError(t, err)
+	signerKey, err := pkgX509.ReadPrivateKey(os.Getenv("TEST_ROOT_CA_KEY"))
+	require.NoError(t, err)
+	cg := test.NewLocalCertificateGenerator(signerCert, signerKey)
+	var crt tls.Certificate
+	if identityCert {
+		crt, err = cg.GetIdentityCertificate(deviceID, validTo)
+	} else {
+		crt, err = cg.GetCertificate(validTo)
+	}
+	require.NoError(t, err)
+
+	caPool := x509.NewCertPool()
+	for _, c := range signerCert {
+		caPool.AddCert(c)
+	}
+	return &tls.Config{
+		Certificates: []tls.Certificate{
+			crt,
+		},
+		InsecureSkipVerify: true,
+		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+			return testVerifyPeerCertificate(caPool, rawCerts)
+		},
+	}
+}
+
+func testVerifyPeerCertificate(caPool *x509.CertPool, rawCerts [][]byte) error {
+	if len(rawCerts) == 0 {
+		return errors.New("empty certificates chain")
+	}
+	intermediateCAPool := x509.NewCertPool()
+	certs := make([]*x509.Certificate, 0, len(rawCerts))
+	for _, rawCert := range rawCerts {
+		cert, err := x509.ParseCertificate(rawCert)
+		if err != nil {
+			return err
+		}
+		certs = append(certs, cert)
+	}
+	for _, cert := range certs[1:] {
+		intermediateCAPool.AddCert(cert)
+	}
+	_, err := certs[0].Verify(x509.VerifyOptions{
+		Roots:         caPool,
+		Intermediates: intermediateCAPool,
+		CurrentTime:   time.Now(),
+		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
+	})
+	return err
+}
+
 func testCoapDialWithHandler(t *testing.T, h func(w *responsewriter.ResponseWriter[*coapTcpClient.Conn], r *pool.Message), opts ...option) *coapTcpClient.Conn {
 	c := &testCoapDialConfig{}
 	for _, opt := range opts {
@@ -431,53 +496,7 @@ func testCoapDialWithHandler(t *testing.T, h func(w *responsewriter.ResponseWrit
 	}
 	tlsConfig := c.tlsConfig
 	if c.generateTLS != nil {
-		signerCert, err := pkgX509.ReadX509(os.Getenv("TEST_ROOT_CA_CERT"))
-		require.NoError(t, err)
-		signerKey, err := pkgX509.ReadPrivateKey(os.Getenv("TEST_ROOT_CA_KEY"))
-		require.NoError(t, err)
-		cg := test.NewLocalCertificateGenerator(signerCert, signerKey)
-		var crt tls.Certificate
-		if c.generateTLS.identityCert {
-			crt, err = cg.GetIdentityCertificate(c.generateTLS.deviceID, c.generateTLS.validTo)
-		} else {
-			crt, err = cg.GetCertificate(c.generateTLS.validTo)
-		}
-		require.NoError(t, err)
-
-		caPool := x509.NewCertPool()
-		for _, c := range signerCert {
-			caPool.AddCert(c)
-		}
-		tlsConfig = &tls.Config{
-			Certificates: []tls.Certificate{
-				crt,
-			},
-			InsecureSkipVerify: true,
-			VerifyPeerCertificate: func(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
-				if len(rawCerts) == 0 {
-					return errors.New("empty certificates chain")
-				}
-				intermediateCAPool := x509.NewCertPool()
-				certs := make([]*x509.Certificate, 0, len(rawCerts))
-				for _, rawCert := range rawCerts {
-					cert, err := x509.ParseCertificate(rawCert)
-					if err != nil {
-						return err
-					}
-					certs = append(certs, cert)
-				}
-				for _, cert := range certs[1:] {
-					intermediateCAPool.AddCert(cert)
-				}
-				_, err := certs[0].Verify(x509.VerifyOptions{
-					Roots:         caPool,
-					Intermediates: intermediateCAPool,
-					CurrentTime:   time.Now(),
-					KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageAny},
-				})
-				return err
-			},
-		}
+		tlsConfig = testGenerateTLSConfig(t, c.generateTLS.deviceID, c.generateTLS.identityCert, c.generateTLS.validTo)
 	}
 	conn, err := tcp.Dial(config.COAP_GW_HOST, options.WithTLS(tlsConfig), options.WithHandlerFunc(h))
 	require.NoError(t, err)

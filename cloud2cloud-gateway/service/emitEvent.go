@@ -117,7 +117,7 @@ func createEmitEventFunc(cfg cmClient.Config, timeout time.Duration, fileWatcher
 			return false, fmt.Errorf("cannot create request: %w", err)
 		}
 
-		resp, err := client.Do(req)
+		resp, err := client.Do(req) //nolint:gosec // G704: the events URL is supplied by an authenticated subscriber and delivering to it is the purpose of a subscription
 		if err != nil {
 			return false, fmt.Errorf("cannot post: %w", err)
 		}

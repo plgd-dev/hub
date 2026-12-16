@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/device/v2/schema/resources"
 	"github.com/plgd-dev/go-coap/v3/message"
 	"github.com/plgd-dev/go-coap/v3/message/pool"
@@ -268,15 +267,15 @@ type observedResourceWithETags struct {
 }
 
 func (o *resourcesObserver) performObservationLocked(obs []*observedResourceWithETags) error {
-	var errors *multierror.Error
+	var errs []error
 	for _, obsRes := range obs {
 		if err := o.handleResource(context.Background(), obsRes.observedResource, obsRes.etags); err != nil {
 			o.private.resources, _ = o.private.resources.removeByHref(obsRes.Href())
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 		}
 	}
-	if errors.ErrorOrNil() != nil {
-		return fmt.Errorf("cannot perform observation: %w", errors)
+	if len(errs) > 0 {
+		return fmt.Errorf("cannot perform observation: %w", errors.Join(errs...))
 	}
 	return nil
 }
@@ -285,37 +284,37 @@ func (o *resourcesObserver) performObservationLocked(obs []*observedResourceWith
 func (o *resourcesObserver) addResources(ctx context.Context, resources []*commands.Resource) error {
 	o.private.lock.Lock()
 	observedResources, err := o.addResourcesLocked(resources)
-	var errors *multierror.Error
+	var errs []error
 	if err != nil {
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
 	if len(observedResources) > 0 {
 		o.notifyAboutStartTwinSynchronization(ctx)
 		err2 := o.performObservationLocked(observedResources)
 		if err2 != nil {
-			errors = multierror.Append(errors, err2)
+			errs = append(errs, err2)
 			if o.isSynchronizedLocked() {
 				defer o.notifyAboutFinishTwinSynchronization(ctx)
 			}
 		}
 	}
 	o.private.lock.Unlock()
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func (o *resourcesObserver) addResourcesLocked(resources []*commands.Resource) ([]*observedResourceWithETags, error) {
-	var errors *multierror.Error
+	var errs []error
 	observedResources := make([]*observedResourceWithETags, 0, len(resources))
 	for _, resource := range resources {
 		observedResource, err := o.addResourceLocked(resource, "")
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 		} else if observedResource != nil {
 			observedResources = append(observedResources, &observedResourceWithETags{observedResource: observedResource})
 		}
 	}
-	if errors.ErrorOrNil() != nil {
-		return observedResources, fmt.Errorf("cannot add resources to observe: %w", errors)
+	if len(errs) > 0 {
+		return observedResources, fmt.Errorf("cannot add resources to observe: %w", errors.Join(errs...))
 	}
 	return observedResources, nil
 }

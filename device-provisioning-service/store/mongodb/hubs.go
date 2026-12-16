@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/store"
+	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -27,7 +28,7 @@ func (s *Store) updateHub(ctx context.Context, owner string, hub *store.Hub, ups
 	}
 	res, err := s.Collection(hubsCol).UpdateOne(ctx, toHubFilter(owner, &store.HubsQuery{
 		IdFilter: []string{hub.GetId()},
-	}), bson.M{"$set": hub}, options.Update().SetUpsert(upsert))
+	}), bson.M{pkgMongo.Set: hub}, options.Update().SetUpsert(upsert))
 	if err != nil {
 		return err
 	}
@@ -63,7 +64,7 @@ func toHubFilter(owner string, queries *store.HubsQuery) bson.D {
 	case 1:
 		return or[0]
 	}
-	return bson.D{{Key: "$or", Value: or}}
+	return bson.D{{Key: pkgMongo.Or, Value: or}}
 }
 
 func (s *Store) DeleteHubs(ctx context.Context, owner string, query *store.HubsQuery) (int64, error) {

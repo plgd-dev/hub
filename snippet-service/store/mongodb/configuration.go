@@ -2,10 +2,10 @@ package mongodb
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"github.com/plgd-dev/hub/v2/snippet-service/pb"
 	"github.com/plgd-dev/hub/v2/snippet-service/store"
@@ -128,22 +128,22 @@ func (s *Store) getConfigurationsByAggregation(ctx context.Context, owner, id st
 
 func (s *Store) GetConfigurations(ctx context.Context, owner string, query *pb.GetConfigurationsRequest, p store.Process[store.Configuration]) error {
 	vf := pb.PartitionIDFilter(query.GetIdFilter())
-	var errors *multierror.Error
+	var errs []error
 	if len(vf.All) > 0 || vf.IsEmpty() {
 		err := s.getConfigurationsByID(ctx, owner, vf.All, p)
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
 
 	if len(vf.Latest) > 0 {
 		err := s.GetLatestConfigurationsByID(ctx, owner, vf.Latest, p)
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
 
 	for id, versions := range vf.Versions {
 		err := s.getConfigurationsByAggregation(ctx, owner, id, versions, p)
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func (s *Store) DeleteConfigurations(ctx context.Context, owner string, query *pb.DeleteConfigurationsRequest) error {

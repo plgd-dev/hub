@@ -14,18 +14,18 @@ import Spacer from '@shared-ui/components/Atomic/Spacer'
 
 import { messages as g } from '@/containers/Global.i18n'
 import { messages as confT } from '../../SnippetService.i18n'
-import { ResourceTypeEnhanced } from './Tabs/Tab1/Tab1.types'
+import { ResourceType } from '@shared-ui/components/Organisms/ResourceToggleCreator/ResourceToggleCreator.types'
 import { messages as t } from '@/containers/Devices/Devices.i18n'
 import { hasInvalidConfigurationResource } from '@/containers/SnippetService/utils'
 
 type Props = {
-    resource?: ResourceTypeEnhanced
+    resource?: ResourceType
     dataTestId?: string
     disabled: boolean
     isUpdateModal?: boolean
     loading?: boolean
     onClose?: () => void
-    onSubmit: (data: ResourceTypeEnhanced) => void
+    onSubmit: (data: ResourceType) => void
     show: boolean
 }
 
@@ -152,7 +152,7 @@ const JsonConfigModal: FC<Props> = (props) => {
             onSubmit({
                 href,
                 timeToLive: ttl.toString(),
-                content: jsonData,
+                content: jsonData ?? {},
             })
     }
 

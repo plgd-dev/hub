@@ -2,13 +2,13 @@ package cqldb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strconv"
 	"strings"
 
 	"github.com/gocql/gocql"
 	"github.com/google/uuid"
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/internal/math"
 	"github.com/plgd-dev/hub/v2/pkg/cqldb"
 	pkgTime "github.com/plgd-dev/hub/v2/pkg/time"
@@ -218,17 +218,17 @@ func normalizeQueries(queries []eventstore.SnapshotQuery) map[string][]eventstor
 }
 
 func (s *EventStore) loadFromSnapshot(ctx context.Context, normalizedQueries map[string][]eventstore.SnapshotQuery, timestamp int64, eventHandler eventstore.Handler) error {
-	var errors *multierror.Error
+	var errs []error
 	if len(normalizedQueries) == 0 {
 		return s.loadFromSnapshotByGroup(ctx, "", nil, timestamp, eventHandler)
 	}
 	for groupID, queries := range normalizedQueries {
 		err := s.loadFromSnapshotByGroup(ctx, groupID, queries, timestamp, eventHandler)
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 		}
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 // LoadFromSnapshot loads events from the last snapshot eventstore.

@@ -676,15 +676,17 @@ func getValue(v primitive.M, keys ...string) (interface{}, bool) {
 	if len(keys) == 0 {
 		return nil, false
 	}
-	if len(keys) == 1 {
-		value, ok := v[keys[0]]
-		return value, ok
+	var value interface{} = v
+	for _, key := range keys {
+		m, ok := value.(primitive.M)
+		if !ok {
+			return nil, false
+		}
+		if value, ok = m[key]; !ok {
+			return nil, false
+		}
 	}
-	sub, ok := v[keys[0]].(primitive.M)
-	if !ok {
-		return nil, false
-	}
-	return getValue(sub, keys[1:]...)
+	return value, true
 }
 
 func (app *App) getStatus(ctx context.Context, client *mongo.Client) (primitive.M, error) {

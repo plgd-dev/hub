@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -14,7 +15,6 @@ import (
 	"github.com/plgd-dev/go-coap/v3/mux"
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/service"
 	"github.com/plgd-dev/hub/v2/pkg/log"
-	"go.uber.org/atomic"
 	"go.uber.org/zap/zapcore"
 )
 
@@ -176,7 +176,7 @@ func (h *RequestHandlerWithCounter) DefaultHandler(ctx context.Context, req *mux
 	c := h.defaultHandlerCounter.Load()
 	if h.checkCount != nil {
 		if code := h.checkCount(HandlerIDDefault, c); code != 0 {
-			h.defaultHandlerCounter.Inc()
+			h.defaultHandlerCounter.Add(1)
 			return nil, status.Errorf(service.NewMessageWithCode(code), "DefaultHandler: force retry")
 		}
 	}
@@ -186,7 +186,7 @@ func (h *RequestHandlerWithCounter) DefaultHandler(ctx context.Context, req *mux
 		// internal error -> return ServiceUnavailable to force a single step retry
 		return nil, status.Errorf(service.NewMessageWithCode(codes.ServiceUnavailable), "DefaultHandler: %s", err.Error())
 	}
-	h.defaultHandlerCounter.Inc()
+	h.defaultHandlerCounter.Add(1)
 	h.Logf("DefaultHandler: %v", h.defaultHandlerCounter.Load())
 	return msg, nil
 }
@@ -199,7 +199,7 @@ func (h *RequestHandlerWithCounter) ProcessPlgdTime(ctx context.Context, req *mu
 	c := h.processTimeCounter.Load()
 	if h.checkCount != nil {
 		if code := h.checkCount(HandlerIDTime, c); code != 0 {
-			h.processTimeCounter.Inc()
+			h.processTimeCounter.Add(1)
 			h.Logf("ProcessPlgdTime: %v", h.processTimeCounter.Load())
 			return nil, status.Errorf(service.NewMessageWithCode(code), "ProcessPlgdTime: force retry")
 		}
@@ -210,7 +210,7 @@ func (h *RequestHandlerWithCounter) ProcessPlgdTime(ctx context.Context, req *mu
 		// internal error -> return ServiceUnavailable to force a single step retry
 		return nil, status.Errorf(service.NewMessageWithCode(codes.ServiceUnavailable), "ProcessPlgdTime: %s", err.Error())
 	}
-	h.processTimeCounter.Inc()
+	h.processTimeCounter.Add(1)
 	h.Logf("ProcessPlgdTime: %v", h.processTimeCounter.Load())
 	return msg, nil
 }
@@ -223,7 +223,7 @@ func (h *RequestHandlerWithCounter) ProcessOwnership(ctx context.Context, req *m
 	c := h.processOwnershipCounter.Load()
 	if h.checkCount != nil {
 		if code := h.checkCount(HandlerIDOwnership, c); code != 0 {
-			h.processOwnershipCounter.Inc()
+			h.processOwnershipCounter.Add(1)
 			h.Logf("ProcessOwnership: %v", h.processOwnershipCounter.Load())
 			return nil, status.Errorf(service.NewMessageWithCode(code), "ProcessOwnership: force retry")
 		}
@@ -234,7 +234,7 @@ func (h *RequestHandlerWithCounter) ProcessOwnership(ctx context.Context, req *m
 		// internal error -> return ServiceUnavailable to force a single step retry
 		return nil, status.Errorf(service.NewMessageWithCode(codes.ServiceUnavailable), "ProcessOwnership: %s", err.Error())
 	}
-	h.processOwnershipCounter.Inc()
+	h.processOwnershipCounter.Add(1)
 	h.Logf("ProcessOwnership: %v", h.processOwnershipCounter.Load())
 	return msg, nil
 }
@@ -247,7 +247,7 @@ func (h *RequestHandlerWithCounter) ProcessCredentials(ctx context.Context, req 
 	c := h.processCredentialsCounter.Load()
 	if h.checkCount != nil {
 		if code := h.checkCount(HandlerIDCredentials, c); code != 0 {
-			h.processCredentialsCounter.Inc()
+			h.processCredentialsCounter.Add(1)
 			h.Logf("ProcessCredentials: %v", h.processCredentialsCounter.Load())
 			return nil, status.Errorf(service.NewMessageWithCode(code), "ProcessCredentials: force retry")
 		}
@@ -258,7 +258,7 @@ func (h *RequestHandlerWithCounter) ProcessCredentials(ctx context.Context, req 
 		// internal error -> return ServiceUnavailable to force a single step retry
 		return nil, status.Errorf(service.NewMessageWithCode(codes.ServiceUnavailable), "ProcessCredentials: %s", err.Error())
 	}
-	h.processCredentialsCounter.Inc()
+	h.processCredentialsCounter.Add(1)
 	h.Logf("ProcessCredentials: %v", h.processCredentialsCounter.Load())
 	return msg, nil
 }
@@ -271,7 +271,7 @@ func (h *RequestHandlerWithCounter) ProcessACLs(ctx context.Context, req *mux.Me
 	c := h.processACLsCounter.Load()
 	if h.checkCount != nil {
 		if code := h.checkCount(HandlerIDACLs, c); code != 0 {
-			h.processACLsCounter.Inc()
+			h.processACLsCounter.Add(1)
 			h.Logf("ProcessACLs: %v", h.processACLsCounter.Load())
 			return nil, status.Errorf(service.NewMessageWithCode(code), "ProcessACLs: force retry")
 		}
@@ -282,7 +282,7 @@ func (h *RequestHandlerWithCounter) ProcessACLs(ctx context.Context, req *mux.Me
 		// internal error -> return ServiceUnavailable to force a single step retry
 		return nil, status.Errorf(service.NewMessageWithCode(codes.ServiceUnavailable), "ProcessACLs: %s", err.Error())
 	}
-	h.processACLsCounter.Inc()
+	h.processACLsCounter.Add(1)
 	h.Logf("ProcessACLs: %v", h.processACLsCounter.Load())
 	return msg, nil
 }
@@ -295,7 +295,7 @@ func (h *RequestHandlerWithCounter) ProcessCloudConfiguration(ctx context.Contex
 	c := h.processCloudConfigurationCounter.Load()
 	if h.checkCount != nil {
 		if code := h.checkCount(HandlerIDCloudConfiguration, c); code != 0 {
-			h.processCloudConfigurationCounter.Inc()
+			h.processCloudConfigurationCounter.Add(1)
 			h.Logf("ProcessCloudConfiguration: %v", h.processCloudConfigurationCounter.Load())
 			return nil, status.Errorf(service.NewMessageWithCode(code), "ProcessCloudConfiguration: force retry")
 		}
@@ -306,7 +306,7 @@ func (h *RequestHandlerWithCounter) ProcessCloudConfiguration(ctx context.Contex
 		// internal error -> return ServiceUnavailable to force a single step retry
 		return nil, status.Errorf(service.NewMessageWithCode(codes.ServiceUnavailable), "ProcessCloudConfiguration: %s", err.Error())
 	}
-	h.processCloudConfigurationCounter.Inc()
+	h.processCloudConfigurationCounter.Add(1)
 	h.Logf("ProcessCloudConfiguration: %v", h.processCloudConfigurationCounter.Load())
 	return msg, nil
 }

@@ -13,7 +13,7 @@ export const useValidationsSchema = (tab: 'tab1') => {
                 name: z
                     .string()
                     .trim()
-                    .min(1, { message: _(g.requiredField, { field: _(g.name) }) }),
+                    .min(1, { error: _(g.requiredField, { field: _(g.name) }) }),
             }),
         [_]
     )

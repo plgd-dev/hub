@@ -292,8 +292,8 @@ func MakeCqlDBConfig() pkgCqldb.Config {
 			Name:   "plgdhub",
 			Create: true,
 			Replication: map[string]interface{}{
-				"class":              "SimpleStrategy",
-				"replication_factor": 1,
+				"class":       "NetworkTopologyStrategy",
+				"datacenter1": 1,
 			},
 		},
 	}

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
+	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 )
@@ -41,7 +42,7 @@ func (s *Store) UpdateLinkedCloud(ctx context.Context, sub store.LinkedCloud) er
 	}
 
 	col := s.Collection(resLinkedCloudCName)
-	res, err := col.UpdateOne(ctx, bson.M{"_id": sub.ID}, bson.M{"$set": sub})
+	res, err := col.UpdateOne(ctx, bson.M{pkgMongo.IDKey: sub.ID}, bson.M{pkgMongo.Set: sub})
 	if err != nil {
 		return fmt.Errorf("cannot save linked cloud: %w", err)
 	}
@@ -70,7 +71,7 @@ func (s *Store) RemoveLinkedCloud(ctx context.Context, linkedCloudID string) err
 		return errors.New("cannot remove linked cloud: invalid LinkedCloudId")
 	}
 
-	res, err := s.Collection(resLinkedCloudCName).DeleteOne(ctx, bson.M{"_id": linkedCloudID})
+	res, err := s.Collection(resLinkedCloudCName).DeleteOne(ctx, bson.M{pkgMongo.IDKey: linkedCloudID})
 	if err != nil {
 		return fmt.Errorf("cannot remove linked cloud: %w", err)
 	}
@@ -86,7 +87,7 @@ func (s *Store) LoadLinkedClouds(ctx context.Context, query store.Query, h store
 	col := s.Collection(resLinkedCloudCName)
 	switch {
 	case query.ID != "":
-		iter, err = col.Find(ctx, bson.M{"_id": query.ID})
+		iter, err = col.Find(ctx, bson.M{pkgMongo.IDKey: query.ID})
 	default:
 		iter, err = col.Find(ctx, bson.M{})
 	}

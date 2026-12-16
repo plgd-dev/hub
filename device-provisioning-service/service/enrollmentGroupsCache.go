@@ -5,19 +5,19 @@ import (
 	"crypto/x509"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/pb"
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/store"
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/store/mongodb"
 	"github.com/plgd-dev/hub/v2/pkg/log"
-	"go.uber.org/atomic"
 )
 
 type EnrollmentGroup struct {
 	*pb.EnrollmentGroup
 	AttestationMechanismX509CertificateChain []*x509.Certificate
-	expireAt                                 atomic.Time
+	expireAt                                 atomic.Pointer[time.Time]
 }
 
 type enrollmentGroupsElement = sync.Map // map[EnrollmentGroup.Id]*EnrollmentGroup
@@ -127,7 +127,7 @@ func (c *EnrollmentGroupsCache) getEnrollmentGroupsFromCache(issuerNames []strin
 		wantNext := true
 		e.Range(func(_, value any) bool {
 			if g, ok := value.(*EnrollmentGroup); ok {
-				g.expireAt.Store(time.Now().Add(c.expiration))
+				g.expireAt.Store(new(time.Now().Add(c.expiration)))
 				wantNext = onEnrollmentGroup(g)
 				return wantNext
 			}
@@ -159,7 +159,7 @@ func (c *EnrollmentGroupsCache) iterateOverGroups(ctx context.Context, iter stor
 			EnrollmentGroup:                          &g,
 			AttestationMechanismX509CertificateChain: attestationMechanismX509CertificateChain,
 		}
-		eg.expireAt.Store(time.Now().Add(c.expiration))
+		eg.expireAt.Store(new(time.Now().Add(c.expiration)))
 		if !c.storeEnrollmentGroup(g.GetAttestationMechanism().GetX509().GetLeadCertificateName(), eg) {
 			continue
 		}
@@ -227,7 +227,7 @@ func (c *EnrollmentGroupsCache) CheckExpirations(t time.Time) {
 				e.Delete(id)
 				return true
 			}
-			if g.expireAt.Load().After(t) {
+			if t.After(loadTime(&g.expireAt)) {
 				e.Delete(id)
 				c.cacheByID.Delete(id)
 			} else {

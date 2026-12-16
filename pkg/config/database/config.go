@@ -31,7 +31,7 @@ type Config[MongoConfig DBConfig, CQLDBConfig DBConfig] struct {
 func (c *Config[MongoConfig, CQLDBConfig]) Validate() error {
 	switch c.Use.ToLower() {
 	case MongoDB.ToLower():
-		if reflect.ValueOf(c.MongoDB).Kind() == reflect.Ptr && reflect.ValueOf(c.MongoDB).IsNil() {
+		if reflect.ValueOf(c.MongoDB).Kind() == reflect.Pointer && reflect.ValueOf(c.MongoDB).IsNil() {
 			return errors.New("mongoDB - is empty")
 		}
 		if err := c.MongoDB.Validate(); err != nil {
@@ -39,7 +39,7 @@ func (c *Config[MongoConfig, CQLDBConfig]) Validate() error {
 		}
 		c.Use = "mongoDB"
 	case CqlDB.ToLower():
-		if reflect.ValueOf(c.CqlDB).Kind() == reflect.Ptr && reflect.ValueOf(c.CqlDB).IsNil() {
+		if reflect.ValueOf(c.CqlDB).Kind() == reflect.Pointer && reflect.ValueOf(c.CqlDB).IsNil() {
 			return errors.New("cqlDB - is empty")
 		}
 		if err := c.CqlDB.Validate(); err != nil {

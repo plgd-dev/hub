@@ -1,6 +1,7 @@
 package test
 
 import (
+	"encoding/json"
 	"sort"
 	"testing"
 
@@ -29,5 +30,11 @@ func CmpThingDescription(t *testing.T, expected, got *wotTD.ThingDescription) {
 	}
 	sortProperties(expected)
 	sortProperties(got)
-	require.Equal(t, expected, got)
+	// Compare the JSON forms: decoding may leave the unknown fields of an
+	// element as nil or as an empty map, which encode the same.
+	expectedJSON, err := json.Marshal(expected)
+	require.NoError(t, err)
+	gotJSON, err := json.Marshal(got)
+	require.NoError(t, err)
+	require.JSONEq(t, string(expectedJSON), string(gotJSON))
 }

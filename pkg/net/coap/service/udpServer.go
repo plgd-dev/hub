@@ -29,7 +29,7 @@ type dtlsServer struct {
 }
 
 func (s *dtlsServer) Serve() error {
-	return s.coapServer.Serve(s.listener)
+	return ignoreServerClosed(s.coapServer.Serve(s.listener))
 }
 
 func (s *dtlsServer) Close() error {
@@ -49,7 +49,7 @@ type udpServer struct {
 }
 
 func (s *udpServer) Serve() error {
-	return s.coapServer.Serve(s.listener.UDPConn)
+	return ignoreServerClosed(s.coapServer.Serve(s.listener.UDPConn))
 }
 
 func (s *udpServer) Close() error {

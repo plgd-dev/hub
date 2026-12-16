@@ -1,6 +1,6 @@
 version: "2"
 run:
-  go: "1.25"
+  go: "1.27"
 # issues:
 #   fix: true
 linters:
@@ -28,7 +28,7 @@ linters:
     # - goerr113         # Golang linter to check the errors handling expressions
     - goheader         # Checks is file header matches to pattern
     # - gomoddirectives  # Manage the use of 'replace', 'retract', and 'excludes' directives in go.mod.
-    - gomodguard       # Allow and block list linter for direct Go module dependencies. This is different from depguard where there are different block types for example version constraints and module recommendations.
+    - gomodguard_v2    # Allow and block list linter for direct Go module dependencies. This is different from depguard where there are different block types for example version constraints and module recommendations.
     - goprintffuncname # Checks that printf-like functions are named with `f` at the end
     - gosec            # Inspects source code for security problems
     - gosmopolitan     # Report certain i18n/l10n anti-patterns in your Go codebase
@@ -98,6 +98,16 @@ linters:
     - wrapcheck        # Checks that errors returned from external packages are wrapped
     - wsl              # Whitespace Linter - Forces you to use empty lines!
   settings:
+    gomodguard_v2:
+      blocked:
+        - module: github.com/hashicorp/go-multierror
+          recommendations:
+            - errors
+          reason: "Use errors.Join from the standard library."
+        - module: go.uber.org/atomic
+          recommendations:
+            - sync/atomic
+          reason: "Use sync/atomic from the standard library."
     gocyclo:
       min-complexity: 15
     gosec:
@@ -139,6 +149,10 @@ linters:
           - staticcheck
         path: grpc-gateway/client/subscription.go
         text: 'SA1019:'
+      - linters:
+          - staticcheck
+        # moving to the options-based pion/dtls API is a separate change
+        text: 'SA1019: github\.com/pion/dtls/v3\.Config is deprecated'
       - linters:
           - dupword
         path: grpc-gateway/client/client.go

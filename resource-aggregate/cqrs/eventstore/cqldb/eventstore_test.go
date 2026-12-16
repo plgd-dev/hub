@@ -56,8 +56,8 @@ func NewTestEventStore(ctx context.Context, fileWatcher *fsnotify.Watcher, logge
 					Name:   "example",
 					Create: true,
 					Replication: map[string]interface{}{
-						"class":              "SimpleStrategy",
-						"replication_factor": 1,
+						"class":       "NetworkTopologyStrategy",
+						"datacenter1": 1,
 					},
 				},
 			},

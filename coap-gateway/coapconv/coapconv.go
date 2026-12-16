@@ -121,10 +121,14 @@ func newCoapResourceCreateOrUpdateRequest(ctx context.Context, messagePool *pool
 	err = req.SetupPost(resourceID.GetHref(), token, mediaType,
 		bytes.NewReader(content.GetData()))
 	if err != nil {
+		messagePool.ReleaseMessage(req)
 		return nil, err
 	}
 	if resourceInterface != "" {
-		req.AddOptionString(message.URIQuery, uri.InterfaceQueryKeyPrefix+resourceInterface)
+		if err = req.AddOptionString(message.URIQuery, uri.InterfaceQueryKeyPrefix+resourceInterface); err != nil {
+			messagePool.ReleaseMessage(req)
+			return nil, fmt.Errorf("cannot set interface query: %w", err)
+		}
 	}
 	return req, nil
 }
@@ -141,13 +145,18 @@ func NewCoapResourceRetrieveRequest(ctx context.Context, messagePool *pool.Pool,
 	req := messagePool.AcquireMessage(ctx)
 	err = req.SetupGet(event.GetResourceId().GetHref(), token)
 	if err != nil {
+		messagePool.ReleaseMessage(req)
 		return nil, err
 	}
 	if event.GetResourceInterface() != "" {
-		req.AddOptionString(message.URIQuery, uri.InterfaceQueryKeyPrefix+event.GetResourceInterface())
+		if err = req.AddOptionString(message.URIQuery, uri.InterfaceQueryKeyPrefix+event.GetResourceInterface()); err != nil {
+			messagePool.ReleaseMessage(req)
+			return nil, fmt.Errorf("cannot set interface query: %w", err)
+		}
 	}
 	for _, etag := range event.GetEtag() {
 		if err := req.AddETag(etag); err != nil {
+			messagePool.ReleaseMessage(req)
 			return nil, err
 		}
 	}
@@ -162,10 +171,14 @@ func NewCoapResourceDeleteRequest(ctx context.Context, messagePool *pool.Pool, e
 	req := messagePool.AcquireMessage(ctx)
 	err = req.SetupDelete(event.GetResourceId().GetHref(), token)
 	if err != nil {
+		messagePool.ReleaseMessage(req)
 		return nil, err
 	}
 	if event.GetResourceInterface() != "" {
-		req.AddOptionString(message.URIQuery, uri.InterfaceQueryKeyPrefix+event.GetResourceInterface())
+		if err = req.AddOptionString(message.URIQuery, uri.InterfaceQueryKeyPrefix+event.GetResourceInterface()); err != nil {
+			messagePool.ReleaseMessage(req)
+			return nil, fmt.Errorf("cannot set interface query: %w", err)
+		}
 	}
 	return req, nil
 }

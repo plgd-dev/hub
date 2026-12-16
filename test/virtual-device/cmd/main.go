@@ -404,7 +404,7 @@ func encodeLightResource(i int, dataString []byte, w *responsewriter.ResponseWri
 }
 
 func processBatchResourceLinks(w *responsewriter.ResponseWriter[*client.Conn], deviceID string, numResources, resourceDataSize int) {
-	var data resources.BatchResourceDiscovery
+	data := make(resources.BatchResourceDiscovery, 0, 2+numResources)
 
 	data = append(data, resources.BatchRepresentation{
 		HrefRaw: ocfSchemePrefix + deviceID + platform.ResourceURI,
@@ -443,7 +443,7 @@ func processBatchResourceLinks(w *responsewriter.ResponseWriter[*client.Conn], d
 }
 
 func processGetResourceLinks(w *responsewriter.ResponseWriter[*client.Conn], deviceID string, numResources int) {
-	var links schema.ResourceLinks
+	links := make(schema.ResourceLinks, 0, 3+numResources)
 	links = append(links, schema.ResourceLink{
 		Anchor:   ocfSchemePrefix + deviceID + platform.ResourceURI,
 		DeviceID: deviceID,
@@ -527,7 +527,7 @@ func processGetResourceLinks(w *responsewriter.ResponseWriter[*client.Conn], dev
 	}
 }
 
-func processGetDiscovery(w *responsewriter.ResponseWriter[*client.Conn], query string, deviceID string, numResources, resourceDataSize int) {
+func processGetDiscovery(w *responsewriter.ResponseWriter[*client.Conn], query, deviceID string, numResources, resourceDataSize int) {
 	if query == uri.InterfaceQueryKeyPrefix+interfaces.OC_IF_B {
 		processBatchResourceLinks(w, deviceID, numResources, resourceDataSize)
 		return

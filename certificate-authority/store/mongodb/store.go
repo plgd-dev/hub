@@ -2,9 +2,9 @@ package mongodb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/certificate-authority/store"
 	"github.com/plgd-dev/hub/v2/pkg/fsnotify"
 	"github.com/plgd-dev/hub/v2/pkg/log"
@@ -51,7 +51,7 @@ func (i *MongoIterator[T]) Err() error {
 }
 
 func processCursor[T any](ctx context.Context, cr *mongo.Cursor, p store.Process[T]) (int, error) {
-	var errors *multierror.Error
+	var errs []error
 	iter := MongoIterator[T]{
 		Cursor: cr,
 	}
@@ -63,15 +63,15 @@ func processCursor[T any](ctx context.Context, cr *mongo.Cursor, p store.Process
 		}
 		err := p(&stored)
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 			break
 		}
 		count++
 	}
-	errors = multierror.Append(errors, iter.Err())
+	errs = append(errs, iter.Err())
 	errClose := cr.Close(ctx)
-	errors = multierror.Append(errors, errClose)
-	return count, errors.ErrorOrNil()
+	errs = append(errs, errClose)
+	return count, errors.Join(errs...)
 }
 
 func New(ctx context.Context, cfg *Config, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) (*Store, error) {
@@ -97,10 +97,10 @@ func New(ctx context.Context, cfg *Config, fileWatcher *fsnotify.Watcher, logger
 }
 
 func (s *Store) clearDatabases(ctx context.Context) error {
-	var errs *multierror.Error
-	errs = multierror.Append(errs, s.Collection(signingRecordsCol).Drop(ctx))
-	errs = multierror.Append(errs, s.Collection(revocationListCol).Drop(ctx))
-	return errs.ErrorOrNil()
+	return errors.Join(
+		s.Collection(signingRecordsCol).Drop(ctx),
+		s.Collection(revocationListCol).Drop(ctx),
+	)
 }
 
 func (s *Store) Close(ctx context.Context) error {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/store"
+	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -39,7 +40,7 @@ func (s *Store) updateEnrollmentGroup(ctx context.Context, owner string, enrollm
 	filter, _ := toEnrollmentGroupFilter(owner, &store.EnrollmentGroupsQuery{
 		IdFilter: []string{enrollmentGroup.GetId()},
 	})
-	res, err := s.Collection(enrollmentGroupsCol).UpdateOne(ctx, filter, bson.M{"$set": enrollmentGroup}, options.Update().SetUpsert(upsert))
+	res, err := s.Collection(enrollmentGroupsCol).UpdateOne(ctx, filter, bson.M{pkgMongo.Set: enrollmentGroup}, options.Update().SetUpsert(upsert))
 	if err != nil {
 		return err
 	}
@@ -85,7 +86,7 @@ func toEnrollmentGroupHubIDFilter(owner string, queries *store.EnrollmentGroupsQ
 	}
 	or = append(or, addOwnerToFilter(owner, bson.D{
 		{Key: store.HubIDsKey, Value: bson.M{
-			"$in": queries.GetHubIdFilter(),
+			pkgMongo.In: queries.GetHubIdFilter(),
 		}},
 	}))
 	if hint == nil {
@@ -109,7 +110,7 @@ func toEnrollmentGroupAttestationMechanismX509CertificateNamesFilter(owner strin
 	}
 	or = append(or, addOwnerToFilter(owner, bson.D{
 		{Key: store.AttestationMechanismX509LeadCertificateNameKey, Value: bson.M{
-			"$in": queries.GetAttestationMechanismX509CertificateNames(),
+			pkgMongo.In: queries.GetAttestationMechanismX509CertificateNames(),
 		}},
 	}))
 	if hint == nil && !disableHint {
@@ -136,7 +137,7 @@ func toEnrollmentGroupFilter(owner string, queries *store.EnrollmentGroupsQuery)
 	case 1:
 		return or[0], hint
 	}
-	return bson.D{{Key: "$or", Value: or}}, hint
+	return bson.D{{Key: pkgMongo.Or, Value: or}}, hint
 }
 
 type DocumentKey struct {
@@ -183,7 +184,7 @@ func (i *watchIterator) Close() error {
 
 func (s *Store) watch(ctx context.Context, col *mongo.Collection) (*watchIterator, error) {
 	stream, err := col.Watch(ctx, mongo.Pipeline{
-		{{Key: "$match", Value: bson.D{{Key: "operationType", Value: bson.M{"$in": []string{"delete", "update"}}}}}},
+		{{Key: pkgMongo.Match, Value: bson.D{{Key: "operationType", Value: bson.M{pkgMongo.In: []string{"delete", "update"}}}}}},
 	})
 	if err != nil {
 		return nil, err

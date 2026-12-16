@@ -1,12 +1,12 @@
 package subscription
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"sync"
 	"sync/atomic"
 
-	"github.com/hashicorp/go-multierror"
 	nats "github.com/nats-io/nats.go"
 	"github.com/plgd-dev/hub/v2/grpc-gateway/pb"
 	isEvents "github.com/plgd-dev/hub/v2/identity-store/events"
@@ -61,14 +61,14 @@ func registrationEventToGrpcEvent(e *isEvents.Event) (*pb.Event, FilterBitmask) 
 }
 
 func sendToSenders(ev *pb.Event, bit FilterBitmask, senders []func(e *pb.Event, typeBit FilterBitmask) error) error {
-	var errors *multierror.Error
+	var errs []error
 	for _, send := range senders {
 		err := send(ev, bit)
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 		}
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 func (d *eventSubject) handleRegistrationsEvent(msg *nats.Msg) error {

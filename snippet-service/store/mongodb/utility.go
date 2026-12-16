@@ -2,9 +2,9 @@ package mongodb
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"github.com/plgd-dev/hub/v2/snippet-service/pb"
 	"github.com/plgd-dev/hub/v2/snippet-service/store"
@@ -14,9 +14,15 @@ import (
 
 const (
 	temporaryLatestKey = "__latest"
+
+	// keys of aggregation pipeline expressions
+	inputKey = "input"
+	condKey  = "cond"
+	thenKey  = "then"
+	elseKey  = "else"
 )
 
-func addMatchCondition(owner string, id string, notEmpty bool) bson.D {
+func addMatchCondition(owner, id string, notEmpty bool) bson.D {
 	match := bson.D{
 		{Key: pb.VersionsKey + ".0", Value: bson.M{mongodb.Exists: notEmpty}},
 	}
@@ -71,10 +77,10 @@ func getVersionsPipeline(pl mongo.Pipeline, versions []uint64, latest, exclude b
 	}
 	pl = append(pl, bson.D{{Key: "$addFields", Value: bson.M{
 		pb.VersionsKey: bson.M{
-			"$filter": bson.M{
-				"input": "$" + pb.VersionsKey,
-				"as":    "version",
-				"cond":  cond,
+			mongodb.Filter: bson.M{
+				inputKey: "$" + pb.VersionsKey,
+				"as":     "version",
+				condKey:  cond,
 			},
 		},
 	}}})
@@ -142,7 +148,7 @@ func toIdFilterQuery(owner string, idfilter bson.M, emptyVersions bool) interfac
 }
 
 func processCursor[T any](ctx context.Context, cr *mongo.Cursor, process store.Process[T]) error {
-	var errors *multierror.Error
+	var errs []error
 	iter := store.MongoIterator[T]{
 		Cursor: cr,
 	}
@@ -153,14 +159,14 @@ func processCursor[T any](ctx context.Context, cr *mongo.Cursor, process store.P
 		}
 		err := process(&stored)
 		if err != nil {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 			break
 		}
 	}
-	errors = multierror.Append(errors, iter.Err())
+	errs = append(errs, iter.Err())
 	errClose := cr.Close(ctx)
-	errors = multierror.Append(errors, errClose)
-	return errors.ErrorOrNil()
+	errs = append(errs, errClose)
+	return errors.Join(errs...)
 }
 
 func toDeleteResult(err error, partialSuccess bool) error {
@@ -173,7 +179,7 @@ func toDeleteResult(err error, partialSuccess bool) error {
 	return nil
 }
 
-func (s *Store) deleteVersion(ctx context.Context, collection, owner string, id string, versions []uint64) error {
+func (s *Store) deleteVersion(ctx context.Context, collection, owner, id string, versions []uint64) error {
 	pl := getVersionsPipeline(mongo.Pipeline{}, versions, false, true)
 	// take last element from versions array as latest (if it exists)
 	pl = append(pl, bson.D{{Key: mongodb.Set, Value: bson.M{
@@ -201,29 +207,29 @@ func (s *Store) deleteDocuments(ctx context.Context, collection, owner string, i
 func (s *Store) delete(ctx context.Context, collection, owner string, idfilter []*pb.IDFilter) error {
 	success := false
 	vf := pb.PartitionIDFilter(idfilter)
-	var errors *multierror.Error
+	var errs []error
 	if len(vf.All) > 0 || vf.IsEmpty() {
 		err := s.deleteDocuments(ctx, collection, owner, vf.All)
 		success = success || err == nil
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
 
 	if len(vf.Latest) > 0 {
 		err := s.deleteLatestVersion(ctx, collection, owner, vf.Latest)
 		success = success || err == nil
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
 
 	for id, versions := range vf.Versions {
 		err := s.deleteVersion(ctx, collection, owner, id, versions)
 		success = success || err == nil
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
 
 	// delete documents with empty versions
 	if len(vf.Latest) > 0 || len(vf.Versions) > 0 {
 		_, err := s.Collection(collection).DeleteMany(ctx, toIdFilterQuery(owner, nil, true))
-		errors = multierror.Append(errors, err)
+		errs = append(errs, err)
 	}
-	return toDeleteResult(errors.ErrorOrNil(), success)
+	return toDeleteResult(errors.Join(errs...), success)
 }

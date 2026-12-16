@@ -62,7 +62,7 @@ func WriteError(w netHttp.ResponseWriter, err error) {
 		log.Errorf("cannot marshal grpc error(%v): %v", err, err2)
 		return
 	}
-	if _, err = fmt.Fprintln(w, string(errStr)); err != nil {
+	if _, err = fmt.Fprintln(w, string(errStr)); err != nil { //nolint:gosec // G705: protojson-encoded status, not HTML
 		log.Errorf("failed to write grpc error(%v): %v", errStr, err)
 		return
 	}

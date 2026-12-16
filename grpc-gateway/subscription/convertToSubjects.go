@@ -110,13 +110,13 @@ func ConvertToSubjects(owner string, filters subjectFilters, bitmask FilterBitma
 	for _, s := range bitmaskToSubjectsTemplate {
 		if s.bitmask&bitmask == s.bitmask {
 			rawTemplates = append(rawTemplates, s.subject)
-			bitmask &= ^(s.bitmask)
+			bitmask &= ^s.bitmask
 		}
 	}
 	for _, s := range bitmaskToResourceSubjectsTemplate {
 		if s.bitmask&bitmask == s.bitmask {
 			rawTemplates = append(rawTemplates, s.getSubjects(filters.leadResourceTypeFilter)...)
-			bitmask &= ^(s.bitmask)
+			bitmask &= ^s.bitmask
 		}
 	}
 

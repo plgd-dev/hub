@@ -8,6 +8,7 @@ import (
 	"crypto/tls"
 	"encoding/base64"
 	"fmt"
+	"sync/atomic"
 	"testing"
 
 	coapgwService "github.com/plgd-dev/hub/v2/coap-gateway/service"
@@ -21,19 +22,18 @@ import (
 	oauthTest "github.com/plgd-dev/hub/v2/test/oauth-server/test"
 	"github.com/plgd-dev/hub/v2/test/service"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/atomic"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
 	"gopkg.in/yaml.v3"
 )
 
 type testDevsObs struct {
-	err atomic.Error
+	err atomic.Pointer[error]
 	ch  chan client.DevicesObservationEvent
 }
 
 func (t *testDevsObs) Error(err error) {
-	t.err.Store(err)
+	t.err.Store(&err)
 }
 
 func (t *testDevsObs) Handle(ctx context.Context, event client.DevicesObservationEvent) error {
@@ -120,7 +120,9 @@ func TestShutdownServiceWithDeviceIssue627(t *testing.T) {
 	defer func(observationID string) {
 		err := grpcClient.StopObservingDevices(observationID)
 		require.NoError(t, err)
-		require.NoError(t, v.err.Load())
+		if err := v.err.Load(); err != nil {
+			require.NoError(t, *err)
+		}
 	}(observationID)
 
 	coapShutdown()

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sync/atomic"
 
 	"github.com/google/uuid"
 	"github.com/plgd-dev/hub/v2/grpc-gateway/pb"
@@ -11,7 +12,6 @@ import (
 	"github.com/plgd-dev/hub/v2/pkg/strings"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/commands"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/cqrs/utils"
-	"go.uber.org/atomic"
 )
 
 type SendEventFunc = func(e *pb.Event) error
@@ -76,7 +76,7 @@ func isFilteredDevice(filteredDeviceIDs set, deviceID string) bool {
 	return false
 }
 
-func isFilteredResourceIDs(filteredResourceIDs set, filteredHrefs set, resourceID *commands.ResourceId) bool {
+func isFilteredResourceIDs(filteredResourceIDs, filteredHrefs set, resourceID *commands.ResourceId) bool {
 	if len(filteredHrefs) == 0 && len(filteredResourceIDs) == 0 {
 		return true
 	}
@@ -385,11 +385,7 @@ func New(send SendEventFunc, correlationID string, leadRTEnabled bool, req *pb.S
 
 	filters, bitmask := getFilters(req, leadRTEnabled)
 	id := uuid.NewString()
-	var closeAtomic atomic.Value
-	closeAtomic.Store(func() {
-		// Do nothing because it will be replaced in Init function.
-	})
-	return &Sub{
+	s := &Sub{
 		filter: bitmask,
 		send:   send,
 		req:    req,
@@ -401,6 +397,9 @@ func New(send SendEventFunc, correlationID string, leadRTEnabled bool, req *pb.S
 		filteredDeviceIDs:   make(set),
 		filteredResourceIDs: make(set),
 		correlationID:       correlationID,
-		closeAtomic:         closeAtomic,
 	}
+	s.closeAtomic.Store(func() {
+		// Do nothing because it will be replaced in Init function.
+	})
+	return s
 }

@@ -8,7 +8,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/go-coap/v3/pkg/cache"
 	"github.com/plgd-dev/go-coap/v3/pkg/runner/periodic"
 	"github.com/plgd-dev/hub/v2/pkg/fsnotify"
@@ -154,7 +153,7 @@ func New(ctx context.Context, config *Config, fileWatcher *fsnotify.Watcher, log
 }
 
 // NewEventStoreWithClient creates a new EventStore with a session.
-func newEventStoreWithClient(ctx context.Context, store *pkgMongo.Store, dbPrefix string, colPrefix string, eventMarshaler MarshalerFunc, eventUnmarshaler UnmarshalerFunc, logDebugfFunc LogDebugfFunc) (*EventStore, error) {
+func newEventStoreWithClient(ctx context.Context, store *pkgMongo.Store, dbPrefix, colPrefix string, eventMarshaler MarshalerFunc, eventUnmarshaler UnmarshalerFunc, logDebugfFunc LogDebugfFunc) (*EventStore, error) {
 	if store == nil {
 		return nil, errors.New("invalid client")
 	}
@@ -349,13 +348,13 @@ func (s *EventStore) ClearCollections(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to obtain collection names: %w", err)
 	}
-	var errors *multierror.Error
+	var errs []error
 	for _, col := range cols {
 		if _, err2 := s.client().Database(s.DBName()).Collection(col).DeleteMany(ctx, bson.D{}); err2 != nil {
-			errors = multierror.Append(errors, fmt.Errorf("failed to clear collection %v: %w", col, err2))
+			errs = append(errs, fmt.Errorf("failed to clear collection %v: %w", col, err2))
 		}
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 // Close closes the database session.

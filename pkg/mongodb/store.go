@@ -3,10 +3,10 @@ package mongodb
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"strings"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/pkg/fn"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -70,15 +70,15 @@ func NewStoreWithCollections(ctx context.Context, cfg *Config, tls *tls.Config, 
 	for collection, indexes := range collections {
 		err = s.EnsureIndex(ctx, collection, indexes...)
 		if err != nil {
-			var errors *multierror.Error
-			errors = multierror.Append(errors, err)
+			var errs []error
+			errs = append(errs, err)
 			if err = s.client.Database(s.DBName()).Drop(ctx); err != nil {
-				errors = multierror.Append(errors, fmt.Errorf("failed to drop database: %w", err))
+				errs = append(errs, fmt.Errorf("failed to drop database: %w", err))
 			}
 			if err = s.client.Disconnect(ctx); err != nil {
-				errors = multierror.Append(errors, fmt.Errorf("failed to disconnect mongodb client: %w", err))
+				errs = append(errs, fmt.Errorf("failed to disconnect mongodb client: %w", err))
 			}
-			return nil, errors.ErrorOrNil()
+			return nil, errors.Join(errs...)
 		}
 	}
 	return s, nil

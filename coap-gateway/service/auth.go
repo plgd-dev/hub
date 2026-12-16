@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/device/v2/pkg/net/coap"
 	"github.com/plgd-dev/device/v2/schema/plgdtime"
 	"github.com/plgd-dev/go-coap/v3/message/codes"
@@ -116,25 +115,27 @@ func verifyChain(chain []*x509.Certificate, capool *x509.CertPool, identityPrope
 }
 
 func MakeGetConfigForClient(tlsCfg *tls.Config, identityPropertiesRequired, crlVerificationEnabled bool, verifyByCRL pkgX509.VerifyByCRL) tls.Config {
+	verifyPeerCertificate := func(_ [][]byte, chains [][]*x509.Certificate) error {
+		var errs []error
+		for _, chain := range chains {
+			err := verifyChain(chain, tlsCfg.ClientCAs, identityPropertiesRequired, crlVerificationEnabled, verifyByCRL)
+			if err == nil {
+				return nil
+			}
+			errs = append(errs, err)
+		}
+		err := errors.New("empty chains")
+		if len(errs) > 0 {
+			err = errors.Join(errs...)
+		}
+		return pkgX509.NewError(chains, err)
+	}
 	return tls.Config{
-		GetCertificate: tlsCfg.GetCertificate,
-		MinVersion:     tlsCfg.MinVersion,
-		ClientAuth:     tlsCfg.ClientAuth,
-		ClientCAs:      tlsCfg.ClientCAs,
-		VerifyPeerCertificate: func(_ [][]byte, chains [][]*x509.Certificate) error {
-			var errs *multierror.Error
-			for _, chain := range chains {
-				err := verifyChain(chain, tlsCfg.ClientCAs, identityPropertiesRequired, crlVerificationEnabled, verifyByCRL)
-				if err == nil {
-					return nil
-				}
-				errs = multierror.Append(errs, err)
-			}
-			err := errors.New("empty chains")
-			if errs.ErrorOrNil() != nil {
-				err = errs
-			}
-			return pkgX509.NewError(chains, err)
-		},
+		GetCertificate:        tlsCfg.GetCertificate,
+		MinVersion:            tlsCfg.MinVersion,
+		ClientAuth:            tlsCfg.ClientAuth,
+		ClientCAs:             tlsCfg.ClientCAs,
+		VerifyPeerCertificate: verifyPeerCertificate,
+		VerifyConnection:      pkgX509.VerifyResumedConnection(verifyPeerCertificate),
 	}
 }

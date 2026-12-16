@@ -11,11 +11,11 @@ export const useValidationsSchema = (group: 'group1' | 'group2' | 'group3') => {
     const schemaGroup1 = useMemo(
         () =>
             z.object({
-                hubId: z.string().uuid({ message: _(g.invalidUUID, { field: _(g.hubId) }) }),
+                hubId: z.guid({ error: _(g.invalidUUID, { field: _(g.hubId) }) }),
                 name: z
                     .string()
                     .trim()
-                    .min(1, { message: _(g.requiredField, { field: _(g.name) }) }),
+                    .min(1, { error: _(g.requiredField, { field: _(g.name) }) }),
             }),
         [_]
     )
@@ -28,10 +28,10 @@ export const useValidationsSchema = (group: 'group1' | 'group2' | 'group3') => {
                         address: z
                             .string()
                             .trim()
-                            .min(1, { message: _(g.requiredField, { field: _(t.address) }) }),
+                            .min(1, { error: _(g.requiredField, { field: _(t.address) }) }),
                         keepAlive: z.object({
-                            time: z.string().min(1, { message: _(g.requiredField, { field: _(t.keepAliveTime) }) }),
-                            timeout: z.string().min(1, { message: _(g.requiredField, { field: _(t.keepAliveTimeout) }) }),
+                            time: z.string().min(1, { error: _(g.requiredField, { field: _(t.keepAliveTime) }) }),
+                            timeout: z.string().min(1, { error: _(g.requiredField, { field: _(t.keepAliveTimeout) }) }),
                         }),
                         tls: z.object({
                             key: z.string().optional(),
@@ -47,15 +47,15 @@ export const useValidationsSchema = (group: 'group1' | 'group2' | 'group3') => {
         () =>
             z.object({
                 authorization: z.object({
-                    ownerClaim: z.string().min(1, { message: _(g.requiredField, { field: _(t.ownerClaim) }) }),
+                    ownerClaim: z.string().min(1, { error: _(g.requiredField, { field: _(t.ownerClaim) }) }),
                     provider: z.object({
-                        name: z.string().min(1, { message: _(g.requiredField, { field: _(t.deviceProviderName) }) }),
-                        clientId: z.string().min(1, { message: _(g.requiredField, { field: _(t.clientId) }) }),
-                        clientSecret: z.string().min(1, { message: _(g.requiredField, { field: _(t.clientSecret) }) }),
-                        authority: z.string().min(1, { message: _(g.requiredField, { field: _(t.authority) }) }),
+                        name: z.string().min(1, { error: _(g.requiredField, { field: _(t.deviceProviderName) }) }),
+                        clientId: z.string().min(1, { error: _(g.requiredField, { field: _(t.clientId) }) }),
+                        clientSecret: z.string().min(1, { error: _(g.requiredField, { field: _(t.clientSecret) }) }),
+                        authority: z.string().min(1, { error: _(g.requiredField, { field: _(t.authority) }) }),
                         http: z.object({
-                            idleConnTimeout: z.string().min(1, { message: _(g.requiredField, { field: _(t.idleConnectionTimeout) }) }),
-                            timeout: z.string().min(1, { message: _(g.requiredField, { field: _(t.timeout) }) }),
+                            idleConnTimeout: z.string().min(1, { error: _(g.requiredField, { field: _(t.idleConnectionTimeout) }) }),
+                            timeout: z.string().min(1, { error: _(g.requiredField, { field: _(t.timeout) }) }),
                         }),
                     }),
                 }),

@@ -2,9 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/panjf2000/ants/v2"
 	"github.com/plgd-dev/hub/v2/grpc-gateway/pb"
 	"github.com/plgd-dev/hub/v2/pkg/fsnotify"
@@ -44,12 +44,12 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 	server.AddCloseFunc(validator.Close)
 
 	closeServerOnError := func(err error) error {
-		var errors *multierror.Error
-		errors = multierror.Append(errors, err)
+		var errs []error
+		errs = append(errs, err)
 		if err2 := server.Close(); err2 != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot close server: %w", err2))
+			errs = append(errs, fmt.Errorf("cannot close server: %w", err2))
 		}
-		return errors.ErrorOrNil()
+		return errors.Join(errs...)
 	}
 	pool, err := ants.NewPool(config.Clients.Eventbus.GoPoolSize)
 	if err != nil {

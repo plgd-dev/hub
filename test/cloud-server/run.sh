@@ -64,7 +64,8 @@ if [ "${PREPARE_ENV}" == "true" ]; then
   mkdir -p $EXTERNAL_CERT_DIR_PATH
 
   fqdnSAN="--cert.san.domain=$FQDN"
-  if ip route get $FQDN 2>/dev/null >/dev/null; then
+  # an IPv4 or IPv6 address goes to the IP SANs, a host name to the DNS SANs
+  if [[ "$FQDN" =~ ^([0-9]{1,3}\.){3}[0-9]{1,3}$ || "$FQDN" == *:* ]]; then
     fqdnSAN="--cert.san.ip=$FQDN"
   fi
   echo "generating CA cert"

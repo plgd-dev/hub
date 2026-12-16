@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/cqrs/eventstore"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -68,7 +69,7 @@ func (s *EventStore) saveEvent(ctx context.Context, col *mongo.Collection, event
 		{Key: latestVersionKey, Value: events[0].Version() - 1},
 	}
 	update := bson.M{
-		"$set": updateSet,
+		pkgMongo.Set: updateSet,
 		"$push": bson.M{
 			eventsKey: bson.M{
 				"$each": e,
@@ -182,7 +183,7 @@ func (s *EventStore) saveSnapshot(ctx context.Context, events []eventstore.Event
 		{Key: latestVersionKey, Value: events[0].Version() - 1},
 	}
 	update := bson.M{
-		"$set": bson.M{
+		pkgMongo.Set: bson.M{
 			isActiveKey: false,
 		},
 	}

@@ -7,7 +7,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/pb"
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/store"
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/store/mongodb"
@@ -174,29 +173,29 @@ func (c *LinkedHubCache) getHubs(ctx context.Context, eg *EnrollmentGroup) ([]*L
 		return nil, err
 	}
 	linkedHubs := make([]*LinkedHub, 0, len(hubs))
-	var errs *multierror.Error
+	var errs []error
 	for _, hubID := range eg.GetHubIds() {
 		hub, ok := hubs[hubID]
 		if !ok {
-			errs = multierror.Append(errs, fmt.Errorf("cannot create linked hub(hubId: %v): not found", hubID))
+			errs = append(errs, fmt.Errorf("cannot create linked hub(hubId: %v): not found", hubID))
 			continue
 		}
 		h, err := NewLinkedHub(ctx, c.expiration, hub, c.fileWatcher, c.logger, c.tracerProvider)
 		if err != nil {
-			errs = multierror.Append(errs, fmt.Errorf("cannot create linked hub(id:%v, hubId: %v): %w", hub.GetId(), hub.GetHubId(), err))
+			errs = append(errs, fmt.Errorf("cannot create linked hub(id:%v, hubId: %v): %w", hub.GetId(), hub.GetHubId(), err))
 			continue
 		}
 		linkedHubs = append(linkedHubs, h)
 	}
 	if len(linkedHubs) == 0 {
-		err := errs.ErrorOrNil()
+		err := errors.Join(errs...)
 		if err != nil {
 			return nil, fmt.Errorf("cannot find any hub with ids('%v'): %w", eg.GetHubIds(), err)
 		}
 		return nil, fmt.Errorf("cannot find any hub with ids: %v", eg.GetHubIds())
 	}
-	if errs != nil {
-		c.logger.Debugf("some error occurs during load linked hubs: %v", errs.Error())
+	if len(errs) > 0 {
+		c.logger.Debugf("some error occurs during load linked hubs: %v", errors.Join(errs...))
 	}
 	return linkedHubs, nil
 }

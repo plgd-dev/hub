@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/hashicorp/go-multierror"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/bson/primitive"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -67,20 +66,20 @@ func (s *EventStore) GetLatestDeviceETags(ctx context.Context, deviceID string, 
 		return nil, err
 	}
 	etags := make([][]byte, 0, limit)
-	var errors *multierror.Error
+	var errs []error
 	for cur.Next(ctx) {
 		etag, err := decodeETag(cur)
 		if err == nil {
 			etags = append(etags, etag)
 		} else {
-			errors = multierror.Append(errors, err)
+			errs = append(errs, err)
 		}
 	}
 	if len(etags) > 0 {
-		if errors.ErrorOrNil() != nil {
-			s.LogDebugfFunc("cannot decode all resources etags: %v", errors.ErrorOrNil())
+		if len(errs) > 0 {
+			s.LogDebugfFunc("cannot decode all resources etags: %v", errors.Join(errs...))
 		}
 		return etags, nil
 	}
-	return nil, errors.ErrorOrNil()
+	return nil, errors.Join(errs...)
 }

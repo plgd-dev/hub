@@ -11,6 +11,13 @@ module.exports = {
       '@shared-ui/*': path.resolve(__dirname, '../packages/shared-ui/src/*'),
     },
     configure: {
+      ignoreWarnings: [
+        // react-datepicker optionally requires date-fns-tz through a dynamic expression.
+        {
+          module: /node_modules[\\/]react-datepicker[\\/]/,
+          message: /Critical dependency: the request of a dependency is an expression/,
+        },
+      ],
       resolve: {
         fallback: {
           crypto: require.resolve('crypto-browserify'),

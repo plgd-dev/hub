@@ -2,9 +2,9 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
-	"github.com/hashicorp/go-multierror"
 	clientIS "github.com/plgd-dev/hub/v2/identity-store/client"
 	pbIS "github.com/plgd-dev/hub/v2/identity-store/pb"
 	"github.com/plgd-dev/hub/v2/pkg/config/database"
@@ -141,12 +141,12 @@ func NewService(ctx context.Context, config Config, fileWatcher *fsnotify.Watche
 	}
 
 	closeGrpcServerOnError := func(err error) error {
-		var errors *multierror.Error
-		errors = multierror.Append(errors, err)
+		var errs []error
+		errs = append(errs, err)
 		if err2 := grpcServer.Close(); err2 != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot close server: %w", err2))
+			errs = append(errs, fmt.Errorf("cannot close server: %w", err2))
 		}
-		return errors.ErrorOrNil()
+		return errors.Join(errs...)
 	}
 
 	isClient, closeIsClient, err := newIdentityStoreClient(config.Clients.IdentityStore, fileWatcher, logger, tracerProvider)

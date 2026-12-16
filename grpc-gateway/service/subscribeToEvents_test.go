@@ -1006,11 +1006,14 @@ func TestCoAPGatewayServiceHeartbeat(t *testing.T) {
 	defer tearDown()
 
 	racfg := raTest.MakeConfig(t)
-	raTearDown := raTest.New(t, racfg)
+	// The services are restarted below; stop the running ones also when the test fails.
+	ra := &restartable{stop: raTest.New(t, racfg)}
+	defer ra.Stop()
 
 	coapgwCfg := coapgwTest.MakeConfig(t)
 	coapgwCfg.ServiceHeartbeat.TimeToLive = time.Second * 3
-	coapgwTearDown := coapgwTest.New(t, coapgwCfg)
+	coapgw := &restartable{stop: coapgwTest.New(t, coapgwCfg)}
+	defer coapgw.Stop()
 
 	ctx = kitNetGrpc.CtxWithToken(ctx, oauthTest.GetDefaultAccessToken(t))
 
@@ -1055,18 +1058,18 @@ func TestCoAPGatewayServiceHeartbeat(t *testing.T) {
 	require.NotEmpty(t, firstCoapGWInstanceID)
 
 	// need to turn off RA to don't allow update device status to offline
-	raTearDown()
+	ra.Stop()
 	// turn off coapgw - devices status will still be online
-	coapgwTearDown()
+	coapgw.Stop()
 	time.Sleep(time.Second)
 
 	// turn on resource-aggregate
-	raTearDown = raTest.New(t, racfg)
+	ra.stop = raTest.New(t, racfg)
 
 	// turn on coapgw on different port to avoid connecting device to hub
 	// in this case this coapgw will move device to offline
-	coapgwCfg.APIs.COAP.Addr = "localhost:55555"
-	coapgwTearDown = coapgwTest.New(t, coapgwCfg)
+	coapgwCfg.APIs.COAP.Addr = "localhost:20020"
+	coapgw.stop = coapgwTest.New(t, coapgwCfg)
 
 	ev, err = client.Recv()
 	require.NoError(t, err)
@@ -1088,10 +1091,10 @@ func TestCoAPGatewayServiceHeartbeat(t *testing.T) {
 	}, ev, "")
 
 	// turn off coap-gw and return back correct port
-	coapgwTearDown()
+	coapgw.Stop()
 	time.Sleep(time.Second)
 	coapgwCfg.APIs.COAP.Addr = config.COAP_GW_HOST
-	coapgwTearDown = coapgwTest.New(t, coapgwCfg)
+	coapgw.stop = coapgwTest.New(t, coapgwCfg)
 
 	// device should be online again
 	secondCoapGWInstanceID := waitForDevice(t, client, deviceID)
@@ -1100,13 +1103,12 @@ func TestCoAPGatewayServiceHeartbeat(t *testing.T) {
 
 	// ---- Set the device to offline via the resource-aggregate without updating the service metadata through the CoAP gateway. ---
 	// turn off resource-aggregate
-	raTearDown()
-	coapgwTearDown()
+	ra.Stop()
+	coapgw.Stop()
 	time.Sleep(time.Second)
 
 	// turn on resource-aggregate
-	raTearDown = raTest.New(t, racfg)
-	defer raTearDown()
+	ra.stop = raTest.New(t, racfg)
 
 	// device should go to offline
 	ev, err = client.Recv()
@@ -1129,11 +1131,23 @@ func TestCoAPGatewayServiceHeartbeat(t *testing.T) {
 	}, ev, "")
 
 	// turn on coap-gw
-	coapgwTearDown = coapgwTest.New(t, coapgwCfg)
-	defer coapgwTearDown()
+	coapgw.stop = coapgwTest.New(t, coapgwCfg)
 
 	// device should be online again
 	thirdCoapGWInstanceID := waitForDevice(t, client, deviceID)
 	require.NotEmpty(t, thirdCoapGWInstanceID)
 	require.NotEqual(t, firstCoapGWInstanceID, thirdCoapGWInstanceID)
+}
+
+// restartable stops a test service once, so that a deferred Stop does not stop
+// it again after the test stopped it.
+type restartable struct {
+	stop func()
+}
+
+func (r *restartable) Stop() {
+	if r.stop != nil {
+		r.stop()
+		r.stop = nil
+	}
 }

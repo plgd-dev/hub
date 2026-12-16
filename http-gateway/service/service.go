@@ -2,11 +2,11 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"regexp"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/grpc-gateway/client"
 	"github.com/plgd-dev/hub/v2/grpc-gateway/pb"
 	"github.com/plgd-dev/hub/v2/http-gateway/uri"
@@ -89,12 +89,12 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 	client := client.New(grpcClient)
 	_, err = NewRequestHandler(&config, s.GetRouter(), client, validator.OpenIDConfiguration(), logger)
 	if err != nil {
-		var errors *multierror.Error
-		errors = multierror.Append(errors, fmt.Errorf("cannot create request handler: %w", err))
+		var errs []error
+		errs = append(errs, fmt.Errorf("cannot create request handler: %w", err))
 		if err2 := s.Close(); err2 != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot close server: %w", err2))
+			errs = append(errs, fmt.Errorf("cannot close server: %w", err2))
 		}
-		return nil, errors.ErrorOrNil()
+		return nil, errors.Join(errs...)
 	}
 
 	return service.New(s), nil

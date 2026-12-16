@@ -151,11 +151,11 @@ jobs:
     - name: Install npm
       uses: actions/setup-node@v4
       with:
-        node-version: 18
+        node-version: 24
     - name: Get npm dependencies
       run: |
         cd http-gateway/web
-        npm install
+        npm ci --ignore-scripts
     - name: Generate SBOM
       uses: anchore/sbom-action@v0
       with:

@@ -214,7 +214,9 @@ func createResource(co *client.Conn, href string, contentFormat int) {
 	if err != nil {
 		createError(err)
 	}
-	req.SetOptionString(message.URIQuery, uri.InterfaceQueryKeyPrefix+interfaces.OC_IF_CREATE)
+	if err = req.SetOptionString(message.URIQuery, uri.InterfaceQueryKeyPrefix+interfaces.OC_IF_CREATE); err != nil {
+		createError(err)
+	}
 	resp, err := co.Do(req)
 	if err != nil {
 		createError(err)

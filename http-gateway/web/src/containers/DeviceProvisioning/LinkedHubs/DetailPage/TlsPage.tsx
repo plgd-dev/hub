@@ -191,7 +191,7 @@ const TlsPage: FC<any> = (props) => {
     const handleViewCert = useCallback(
         (id: string) => {
             const certItem = certData.find((item: { id: string; name: string; data: {}[] }) => item.id === id)
-            setCaModalData({ title: _(t.certificateDetail), subTitle: certItem.name, data: [certItem.data] || certItem.name, dataChain: certItem.dataChain })
+            setCaModalData({ title: _(t.certificateDetail), subTitle: certItem.name, data: [certItem.data], dataChain: certItem.dataChain })
         },
         // eslint-disable-next-line react-hooks/exhaustive-deps
         [certData]

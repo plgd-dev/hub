@@ -5,9 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/hub/v2/certificate-authority/pb"
 	"github.com/plgd-dev/hub/v2/certificate-authority/store"
+	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
@@ -30,12 +30,12 @@ func (s *Store) UpdateSigningRecord(ctx context.Context, signingRecord *store.Si
 	if err := signingRecord.Validate(); err != nil {
 		return err
 	}
-	filter := bson.M{"_id": signingRecord.GetId()}
+	filter := bson.M{pkgMongo.IDKey: signingRecord.GetId()}
 	upsert := true
 	opts := &options.UpdateOptions{
 		Upsert: &upsert,
 	}
-	_, err := s.Collection(signingRecordsCol).UpdateOne(ctx, filter, bson.M{"$set": signingRecord}, opts)
+	_, err := s.Collection(signingRecordsCol).UpdateOne(ctx, filter, bson.M{pkgMongo.Set: signingRecord}, opts)
 	return err
 }
 
@@ -61,7 +61,7 @@ func toDeviceIDQueryFilter(owner, deviceID string) bson.D {
 
 func toIDQueryFilter(owner, id string) bson.D {
 	f := bson.D{
-		{Key: "_id", Value: id},
+		{Key: pkgMongo.IDKey, Value: id},
 	}
 	if owner != "" {
 		f = append(f, bson.E{Key: store.OwnerKey, Value: owner})
@@ -92,7 +92,7 @@ func toSigningRecordsQueryFilter(owner string, queries *store.SigningRecordsQuer
 	case 1:
 		return or[0]
 	}
-	return bson.M{"$or": or}
+	return bson.M{pkgMongo.Or: or}
 }
 
 func (s *Store) DeleteSigningRecords(ctx context.Context, owner string, query *store.DeleteSigningRecordsQuery) (int64, error) {
@@ -102,7 +102,7 @@ func (s *Store) DeleteSigningRecords(ctx context.Context, owner string, query *s
 	}
 	res, err := s.Collection(signingRecordsCol).DeleteMany(ctx, toSigningRecordsQueryFilter(owner, &q))
 	if err != nil {
-		return -1, multierror.Append(ErrCannotRemoveSigningRecord, err)
+		return -1, errors.Join(ErrCannotRemoveSigningRecord, err)
 	}
 	return res.DeletedCount, nil
 }
@@ -111,10 +111,10 @@ func (s *Store) DeleteNonDeviceExpiredRecords(ctx context.Context, now time.Time
 	t := now.UnixNano()
 	res, err := s.Collection(signingRecordsCol).DeleteMany(ctx, bson.M{
 		store.CredentialKey + "." + store.ValidUntilDateKey: bson.M{"$lt": t},
-		store.DeviceIDKey: bson.M{"$exists": false},
+		store.DeviceIDKey: bson.M{pkgMongo.Exists: false},
 	})
 	if err != nil {
-		return -1, multierror.Append(ErrCannotRemoveSigningRecord, err)
+		return -1, errors.Join(ErrCannotRemoveSigningRecord, err)
 	}
 	return res.DeletedCount, nil
 }

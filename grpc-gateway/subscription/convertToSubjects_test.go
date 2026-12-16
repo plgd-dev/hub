@@ -87,7 +87,7 @@ func TestConvertToSubjects(t *testing.T) {
 							ResourceId: commands.NewResourceID("*", "*"),
 						},
 					},
-					HttpResourceIdFilter: []string{"*/*", "*/*"},
+					HttpResourceIdFilter: []string{"*/*", "*/*"}, //nolint:staticcheck // tests the deprecated filter
 				},
 			},
 			want: []string{

@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -27,7 +28,6 @@ import (
 	oauthTest "github.com/plgd-dev/hub/v2/test/oauth-server/test"
 	hubTestService "github.com/plgd-dev/hub/v2/test/service"
 	"github.com/stretchr/testify/require"
-	"go.uber.org/atomic"
 	"go.uber.org/zap/zapcore"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials"
@@ -373,12 +373,12 @@ func (h *testRequestHandlerWithAuthCounter) GetChainsCache() *cache.Cache[uint64
 }
 
 func (h *testRequestHandlerWithAuthCounter) VerifyPeerCertificate(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {
-	h.verifyCertificateCounter.Inc()
+	h.verifyCertificateCounter.Add(1)
 	return h.a.VerifyPeerCertificate(rawCerts, verifiedChains)
 }
 
 func (h *testRequestHandlerWithAuthCounter) VerifyConnection(cs tls.ConnectionState) error {
-	h.verifyConnectionCounter.Inc()
+	h.verifyConnectionCounter.Add(1)
 	return h.a.VerifyConnection(cs)
 }
 

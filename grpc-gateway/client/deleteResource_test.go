@@ -159,7 +159,7 @@ func TestClientBatchDeleteResource(t *testing.T) {
 				href:     test.TestResourceSwitchesHref,
 			},
 			want: func() interface{} {
-				links := test.CollectionLinkRepresentations{}
+				links := make(test.CollectionLinkRepresentations, 0, len(switchIDs))
 				for _, switchID := range switchIDs {
 					links = append(links, test.CollectionLinkRepresentation{
 						Href:           test.TestResourceSwitchesInstanceHref(switchID),

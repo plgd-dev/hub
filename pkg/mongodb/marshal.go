@@ -8,7 +8,6 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/hashicorp/go-multierror"
 	"go.mongodb.org/mongo-driver/bson"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
@@ -38,23 +37,23 @@ func ConvertStringValueToInt64(jsonMap any, permitMissingPaths bool, paths ...st
 func handleSlice(slice []any, permitMissingPaths bool, remainingParts []string) ([]any, error) {
 	var (
 		parents []any
-		errs    *multierror.Error
+		errs    []error
 	)
 
 	for _, item := range slice {
 		p, err := findParents(item, permitMissingPaths, remainingParts)
 		if err != nil {
-			errs = multierror.Append(errs, err)
+			errs = append(errs, err)
 		} else if p != nil {
 			parents = append(parents, p...)
 		}
 	}
 
 	if len(parents) == 0 {
-		return nil, errs.ErrorOrNil()
+		return nil, errors.Join(errs...)
 	}
 
-	return parents, errs.ErrorOrNil()
+	return parents, errors.Join(errs...)
 }
 
 func iterateOverMap(curr map[string]any, permitMissingPaths bool, part string) (any, error) {
@@ -232,29 +231,29 @@ func convertPath(data any, permitMissingPaths bool, path string) (out any, err e
 	}
 
 	out = data
-	var errs *multierror.Error
+	var errs []error
 	for _, parentRaw := range parentsRaw {
 		switch parent := parentRaw.(type) {
 		case map[string]any:
 			out, err = setMap(out, permitMissingPaths, path, parent, lastPart)
 			if err != nil {
-				errs = multierror.Append(errs, err)
+				errs = append(errs, err)
 			}
 		case []any:
 			out, err = setSlice(out, permitMissingPaths, path, parent, lastPart)
 			if err != nil {
-				errs = multierror.Append(errs, err)
+				errs = append(errs, err)
 			}
 		case string:
 			out, err = setDirectValue(parent, path)
 			if err != nil {
-				errs = multierror.Append(errs, err)
+				errs = append(errs, err)
 			}
 		default:
 			return data, fmt.Errorf("unsupported type %T at parent path %s", parent, strings.Join(parts[:len(parts)-1], "."))
 		}
 	}
-	return out, errs.ErrorOrNil()
+	return out, errors.Join(errs...)
 }
 
 func UnmarshalProtoBSON(data []byte, m proto.Message, update updateJSON) error {

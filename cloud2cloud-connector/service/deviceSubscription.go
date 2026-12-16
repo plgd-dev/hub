@@ -2,12 +2,12 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/hashicorp/go-multierror"
 	cache "github.com/plgd-dev/go-coap/v3/pkg/cache"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/events"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
@@ -54,12 +54,12 @@ func (s *SubscriptionManager) SubscribeToDevice(ctx context.Context, deviceID st
 	}
 	_, _, err = s.store.LoadOrCreateSubscription(sub)
 	if err != nil {
-		var errors *multierror.Error
-		errors = multierror.Append(errors, fmt.Errorf("cannot store subscription to DB: %w", err))
+		var errs []error
+		errs = append(errs, fmt.Errorf("cannot store subscription to DB: %w", err))
 		if err2 := cancelDeviceSubscription(ctx, s.tracerProvider, linkedAccount, linkedCloud, deviceID, sub.ID); err2 != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot cancel device %v subscription: %w", deviceID, err2))
+			errs = append(errs, fmt.Errorf("cannot cancel device %v subscription: %w", deviceID, err2))
 		}
-		return errors.ErrorOrNil()
+		return errors.Join(errs...)
 	}
 	err = s.devicesSubscription.Add(ctx, deviceID, linkedAccount, linkedCloud)
 	if err != nil {
@@ -100,7 +100,7 @@ func trimDeviceIDFromHref(deviceID, href string) string {
 
 // handleResourcesPublished publish resources to resource aggregate and subscribes to resources.
 func (s *SubscriptionManager) handleResourcesPublished(ctx context.Context, d SubscriptionData, header events.EventHeader, links events.ResourcesPublished) error {
-	var errors *multierror.Error
+	var errs []error
 	for _, link := range links {
 		deviceID := d.subscription.DeviceID
 		link.DeviceID = deviceID
@@ -131,7 +131,7 @@ func (s *SubscriptionManager) handleResourcesPublished(ctx context.Context, d Su
 			},
 		})
 		if err != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot publish resource: %w", err))
+			errs = append(errs, fmt.Errorf("cannot publish resource: %w", err))
 			continue
 		}
 		if d.linkedCloud.SupportedSubscriptionEvents.NeedPullResources() {
@@ -145,12 +145,12 @@ func (s *SubscriptionManager) handleResourcesPublished(ctx context.Context, d Su
 			href:          href,
 		})
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 // handleResourcesUnpublished unpublish resources from resource aggregate and cancel resources subscriptions.
 func (s *SubscriptionManager) handleResourcesUnpublished(ctx context.Context, d SubscriptionData, header events.EventHeader, links events.ResourcesUnpublished) error {
-	var errors *multierror.Error
+	var errs []error
 	for _, link := range links {
 		link.DeviceID = d.subscription.DeviceID
 		href := pkgHttpUri.CanonicalHref(trimDeviceIDFromHref(link.DeviceID, link.Href))
@@ -163,7 +163,7 @@ func (s *SubscriptionManager) handleResourcesUnpublished(ctx context.Context, d 
 			},
 		})
 		if err != nil {
-			errors = multierror.Append(errors, fmt.Errorf("cannot unpublish resource: %w", err))
+			errs = append(errs, fmt.Errorf("cannot unpublish resource: %w", err))
 		}
 		_, ok := s.store.PullOutResource(d.linkedAccount.LinkedCloudID, d.linkedAccount.ID, link.DeviceID, href)
 		if !ok {
@@ -171,7 +171,7 @@ func (s *SubscriptionManager) handleResourcesUnpublished(ctx context.Context, d 
 		}
 		s.cache.Delete(header.CorrelationID)
 	}
-	return errors.ErrorOrNil()
+	return errors.Join(errs...)
 }
 
 // handleDeviceEvent handles device events.

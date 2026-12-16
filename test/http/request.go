@@ -213,7 +213,7 @@ func ReadResponse(t *testing.T, w io.Reader, contentType string, data interface{
 				return err
 			}
 			val := reflect.ValueOf(v)
-			if val.Kind() != reflect.Ptr {
+			if val.Kind() != reflect.Pointer {
 				return errors.New("some: check must be a pointer")
 			}
 			val.Elem().Set(reflect.ValueOf(string(b)))

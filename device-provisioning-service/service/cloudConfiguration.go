@@ -2,10 +2,10 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
-	"github.com/hashicorp/go-multierror"
 	"github.com/plgd-dev/device/v2/schema/cloud"
 	coapCodes "github.com/plgd-dev/go-coap/v3/message/codes"
 	"github.com/plgd-dev/go-coap/v3/message/pool"
@@ -100,12 +100,12 @@ func findLinkedHub(selectedHub cloud.Endpoint, linkedHubs []*LinkedHub) (*Linked
 	linkedHub = findDefaultLinkedHub(linkedHubs)
 	if linkedHub != nil {
 		var uri string
-		var errs *multierror.Error
+		var errs []error
 		for _, c := range linkedHub.cfg.GetGateways() {
 			var err error
 			uri, err = pb.ValidateCoapGatewayURI(c)
 			if err != nil {
-				errs = multierror.Append(errs, fmt.Errorf("invalid coap gateway uri %v: %w", c, err))
+				errs = append(errs, fmt.Errorf("invalid coap gateway uri %v: %w", c, err))
 			} else {
 				break
 			}
@@ -116,7 +116,7 @@ func findLinkedHub(selectedHub cloud.Endpoint, linkedHubs []*LinkedHub) (*Linked
 				ID:  linkedHub.cfg.GetId(),
 			}, nil
 		}
-		return nil, cloud.Endpoint{}, statusErrorf(coapCodes.BadRequest, "cannot find valid coap gateway: %w", errs.ErrorOrNil())
+		return nil, cloud.Endpoint{}, statusErrorf(coapCodes.BadRequest, "cannot find valid coap gateway: %w", errors.Join(errs...))
 	}
 	return nil, cloud.Endpoint{}, statusErrorf(coapCodes.BadRequest, "cannot find linked hub")
 }

@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
+	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
 )
@@ -54,7 +55,7 @@ func (s *Store) UpdateLinkedAccount(ctx context.Context, sub store.LinkedAccount
 	}
 
 	col := s.Collection(resLinkedAccountCName)
-	res, err := col.UpdateOne(ctx, bson.M{"_id": sub.ID}, bson.M{"$set": sub})
+	res, err := col.UpdateOne(ctx, bson.M{pkgMongo.IDKey: sub.ID}, bson.M{pkgMongo.Set: sub})
 	if err != nil {
 		return fmt.Errorf("cannot update linked account: %w", err)
 	}
@@ -68,7 +69,7 @@ func (s *Store) RemoveLinkedAccount(ctx context.Context, linkedAccountID string)
 	if linkedAccountID == "" {
 		return errors.New("cannot remove linked account: invalid linkedAccountID")
 	}
-	res, err := s.Collection(resLinkedAccountCName).DeleteOne(ctx, bson.M{"_id": linkedAccountID})
+	res, err := s.Collection(resLinkedAccountCName).DeleteOne(ctx, bson.M{pkgMongo.IDKey: linkedAccountID})
 	if err != nil {
 		return fmt.Errorf("cannot remove linked account: %w", err)
 	}
@@ -85,7 +86,7 @@ func (s *Store) LoadLinkedAccounts(ctx context.Context, query store.Query, h sto
 	col := s.Collection(resLinkedAccountCName)
 	switch {
 	case query.ID != "":
-		iter, err = col.Find(ctx, bson.M{"_id": query.ID})
+		iter, err = col.Find(ctx, bson.M{pkgMongo.IDKey: query.ID})
 	case query.LinkedCloudID != "":
 		iter, err = col.Find(ctx, bson.M{"linkedcloudid": query.LinkedCloudID})
 	default:

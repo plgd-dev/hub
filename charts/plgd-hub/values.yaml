@@ -1038,7 +1038,7 @@ resourcedirectory:
           name: plgdhub
           create: true
           replication:
-            class: SimpleStrategy
+            class: NetworkTopologyStrategy
             replication_factor: 1
         tls:
           caPool:
@@ -1380,7 +1380,7 @@ resourceaggregate:
           name: plgdhub
           create: true
           replication:
-            class: SimpleStrategy
+            class: NetworkTopologyStrategy
             replication_factor: 1
         tls:
           caPool:
@@ -1978,7 +1978,7 @@ identitystore:
           name: plgdhub
           create: true
           replication:
-            class: SimpleStrategy
+            class: NetworkTopologyStrategy
             replication_factor: 1
         tls:
           caPool:
@@ -3046,7 +3046,7 @@ certificateauthority:
           name: plgdhub
           create: true
           replication:
-            class: SimpleStrategy
+            class: NetworkTopologyStrategy
             replication_factor: 1
         tls:
           caPool:

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/google/uuid"
@@ -22,7 +23,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace/noop"
-	"go.uber.org/atomic"
 )
 
 func testNewEventstore(ctx context.Context, t *testing.T) (eventstore.EventStore, func()) {
@@ -94,7 +94,7 @@ func TestParallelRequest(t *testing.T) {
 
 	numParallel := 3
 	var wg sync.WaitGroup
-	var anyError atomic.Error
+	var anyError atomic.Pointer[error]
 	for i := range numParallel {
 		wg.Add(1)
 		go func(id int) {
@@ -117,7 +117,7 @@ func TestParallelRequest(t *testing.T) {
 				aggr := newAggregate(commandContentChanged.GetResourceId().GetDeviceId(), commandContentChanged.GetResourceId().GetHref())
 				events, err := aggr.HandleCommand(ctx, &commandContentChanged)
 				if err != nil {
-					anyError.Store(err)
+					anyError.Store(&err)
 					return
 				}
 				cleanUpToSnapshot(ctx, t, store, events)
@@ -125,6 +125,7 @@ func TestParallelRequest(t *testing.T) {
 		}(i)
 	}
 	wg.Wait()
-	err := anyError.Load()
-	require.NoError(t, err)
+	if err := anyError.Load(); err != nil {
+		require.NoError(t, *err)
+	}
 }

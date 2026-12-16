@@ -15,6 +15,93 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestKeyspaceConfigValidate(t *testing.T) {
+	tests := []struct {
+		name        string
+		replication map[string]interface{}
+		wantError   bool
+	}{
+		{
+			name: "simple strategy",
+			replication: map[string]interface{}{
+				"class":              "SimpleStrategy",
+				"replication_factor": 1,
+			},
+		},
+		{
+			name: "network topology strategy",
+			replication: map[string]interface{}{
+				"class":       "NetworkTopologyStrategy",
+				"datacenter1": 1,
+			},
+		},
+		{
+			name: "network topology strategy with replication factor for all datacenters",
+			replication: map[string]interface{}{
+				"class":              "NetworkTopologyStrategy",
+				"replication_factor": 3,
+			},
+		},
+		{
+			name: "fully qualified network topology strategy",
+			replication: map[string]interface{}{
+				"class":       "org.apache.cassandra.locator.NetworkTopologyStrategy",
+				"datacenter1": 1,
+			},
+		},
+		{
+			name: "zero replication factor",
+			replication: map[string]interface{}{
+				"class":       "NetworkTopologyStrategy",
+				"datacenter1": 0,
+			},
+			wantError: true,
+		},
+		{
+			name: "simple strategy with zero replication factor",
+			replication: map[string]interface{}{
+				"class":              "SimpleStrategy",
+				"replication_factor": 0,
+			},
+			wantError: true,
+		},
+		{
+			name: "missing replication factor",
+			replication: map[string]interface{}{
+				"class": "NetworkTopologyStrategy",
+			},
+			wantError: true,
+		},
+		{
+			name: "simple strategy requires replication factor",
+			replication: map[string]interface{}{
+				"class":       "SimpleStrategy",
+				"datacenter1": 1,
+			},
+			wantError: true,
+		},
+		{
+			name: "invalid replication factor type",
+			replication: map[string]interface{}{
+				"class":       "NetworkTopologyStrategy",
+				"datacenter1": "1",
+			},
+			wantError: true,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cfg := cqldb.KeyspaceConfig{Name: "test", Create: true, Replication: tt.replication}
+			err := cfg.Validate()
+			if tt.wantError {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
 func TestCqlDB(t *testing.T) {
 	config := cqldb.Config{
 		Hosts:          config.SCYLLA_HOSTS,
@@ -25,8 +112,8 @@ func TestCqlDB(t *testing.T) {
 			Name:   "example",
 			Create: true,
 			Replication: map[string]interface{}{
-				"class":              "SimpleStrategy",
-				"replication_factor": 1,
+				"class":       "NetworkTopologyStrategy",
+				"datacenter1": 1,
 			},
 		},
 	}

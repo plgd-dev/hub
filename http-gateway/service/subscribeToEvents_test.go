@@ -130,6 +130,36 @@ type resourceFilter struct {
 	leadResourceTypeFilterEnabled bool
 }
 
+// leadResourceTypeSetUpOptions enables the lead resource type in the eventbus of all services.
+func leadResourceTypeSetUpOptions(t *testing.T) []service.SetUpOption {
+	coapGWCfg := coapgwTest.MakeConfig(t)
+	coapGWCfg.Clients.Eventbus.NATS.LeadResourceType.Enabled = true
+	rdCfg := rdTest.MakeConfig(t)
+	rdCfg.Clients.Eventbus.NATS.LeadResourceType.Enabled = true
+	grpcGWCfg := grpcgwTest.MakeConfig(t)
+	grpcGWCfg.Clients.Eventbus.NATS.LeadResourceType.Enabled = true
+	raCfg := raTest.MakeConfig(t)
+	raCfg.Clients.Eventbus.NATS.LeadResourceType = &natsClient.LeadResourceTypePublisherConfig{
+		Enabled:     true,
+		RegexFilter: []string{types.CORE_LIGHT},
+		UseUUID:     config.LeadResourceUseUUID(),
+	}
+	err := raCfg.Clients.Eventbus.NATS.Validate()
+	require.NoError(t, err)
+	return []service.SetUpOption{service.WithCOAPGWConfig(coapGWCfg), service.WithRDConfig(rdCfg), service.WithGRPCGWConfig(grpcGWCfg), service.WithRAConfig(raCfg)}
+}
+
+// leadResourceTypeEventFilters returns the device ID and lead resource type filters of the subscription.
+func leadResourceTypeEventFilters(deviceID string, enabled bool) ([]string, []string) {
+	if !enabled {
+		return []string{}, []string{}
+	}
+	if config.LeadResourceUseUUID() {
+		return []string{deviceID}, []string{publisher.ResourceTypeToUUID(types.CORE_LIGHT)}
+	}
+	return []string{deviceID}, []string{types.CORE_LIGHT}
+}
+
 func testRequestHandlerSubscribeToEvents(t *testing.T, deviceID string, resourceFilter resourceFilter) {
 	deadline := time.Now().Add(config.TEST_TIMEOUT)
 	ctx, cancel := context.WithDeadline(context.Background(), deadline)
@@ -137,21 +167,7 @@ func testRequestHandlerSubscribeToEvents(t *testing.T, deviceID string, resource
 
 	var opts []service.SetUpOption
 	if resourceFilter.leadResourceTypeFilterEnabled {
-		coapGWCfg := coapgwTest.MakeConfig(t)
-		coapGWCfg.Clients.Eventbus.NATS.LeadResourceType.Enabled = true
-		rdCfg := rdTest.MakeConfig(t)
-		rdCfg.Clients.Eventbus.NATS.LeadResourceType.Enabled = true
-		grpcGWCfg := grpcgwTest.MakeConfig(t)
-		grpcGWCfg.Clients.Eventbus.NATS.LeadResourceType.Enabled = true
-		raCfg := raTest.MakeConfig(t)
-		raCfg.Clients.Eventbus.NATS.LeadResourceType = &natsClient.LeadResourceTypePublisherConfig{
-			Enabled:     true,
-			RegexFilter: []string{types.CORE_LIGHT},
-			UseUUID:     config.LeadResourceUseUUID(),
-		}
-		err := raCfg.Clients.Eventbus.NATS.Validate()
-		require.NoError(t, err)
-		opts = append(opts, service.WithCOAPGWConfig(coapGWCfg), service.WithRDConfig(rdCfg), service.WithGRPCGWConfig(grpcGWCfg), service.WithRAConfig(raCfg))
+		opts = leadResourceTypeSetUpOptions(t)
 	}
 	tearDown := service.SetUp(ctx, t, opts...)
 	defer tearDown()
@@ -216,16 +232,7 @@ func testRequestHandlerSubscribeToEvents(t *testing.T, deviceID string, resource
 		return &event, errM
 	}
 
-	deviceIDFilter := []string{}
-	leadResourceTypeFilter := []string{}
-	if resourceFilter.leadResourceTypeFilterEnabled {
-		deviceIDFilter = []string{deviceID}
-		if config.LeadResourceUseUUID() {
-			leadResourceTypeFilter = []string{publisher.ResourceTypeToUUID(types.CORE_LIGHT)}
-		} else {
-			leadResourceTypeFilter = []string{types.CORE_LIGHT}
-		}
-	}
+	deviceIDFilter, leadResourceTypeFilter := leadResourceTypeEventFilters(deviceID, resourceFilter.leadResourceTypeFilterEnabled)
 	createResourceSub := &pb.SubscribeToEvents{
 		CorrelationId: "testToken",
 		Action: &pb.SubscribeToEvents_CreateSubscription_{
@@ -237,7 +244,7 @@ func testRequestHandlerSubscribeToEvents(t *testing.T, deviceID string, resource
 					pb.SubscribeToEvents_CreateSubscription_RESOURCE_CHANGED,
 				},
 				ResourceIdFilter:       resourceFilter.resourceIdFilter,
-				HttpResourceIdFilter:   resourceFilter.httpResourceIdFilter,
+				HttpResourceIdFilter:   resourceFilter.httpResourceIdFilter, //nolint:staticcheck // tests the deprecated filter
 				DeviceIdFilter:         deviceIDFilter,
 				LeadResourceTypeFilter: leadResourceTypeFilter,
 			},
