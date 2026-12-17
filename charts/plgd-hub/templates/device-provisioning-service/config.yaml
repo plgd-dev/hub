@@ -30,7 +30,9 @@ data:
         {{- end }}
         messagePoolSize: {{ .apis.coap.messagePoolSize }}
         maxConnections: {{ .apis.coap.maxConnections | default 0 }}
-        maxPendingHandshakes: {{ .apis.coap.maxPendingHandshakes | default 0 }}
+        {{- if not (kindIs "invalid" .apis.coap.maxPendingHandshakes) }}
+        maxPendingHandshakes: {{ .apis.coap.maxPendingHandshakes }}
+        {{- end }}
         inactivityMonitor:
           timeout: {{ .apis.coap.inactivityMonitor.timeout }}
         blockwiseTransfer:

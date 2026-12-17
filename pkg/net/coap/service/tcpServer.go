@@ -100,7 +100,9 @@ func newTCPServer(config Config, serviceOpts Options, fileWatcher *fsnotify.Watc
 		return nil, fmt.Errorf("cannot create listener: %w", err)
 	}
 	tcpOpts := make([]coapTcpServer.Option, 0, 4+len(opts))
-	tcpOpts = append(tcpOpts, options.WithMaxPendingHandshakes(config.MaxPendingHandshakes))
+	if config.MaxPendingHandshakes != nil {
+		tcpOpts = append(tcpOpts, options.WithMaxPendingHandshakes(*config.MaxPendingHandshakes))
+	}
 	if serviceOpts.OnNewConnection != nil {
 		tcpOpts = append(tcpOpts, options.WithOnNewConn(func(cc *coapTcpClient.Conn) {
 			serviceOpts.OnNewConnection(cc)

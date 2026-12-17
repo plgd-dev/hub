@@ -154,7 +154,9 @@ func newDTLSServer(config Config, serviceOpts Options, fileWatcher *fsnotify.Wat
 		return nil, fmt.Errorf("cannot create listener: %w", err)
 	}
 	dtlsOpts := make([]coapDtlsServer.Option, 0, 5+len(opts))
-	dtlsOpts = append(dtlsOpts, options.WithMaxPendingHandshakes(config.MaxPendingHandshakes))
+	if config.MaxPendingHandshakes != nil {
+		dtlsOpts = append(dtlsOpts, options.WithMaxPendingHandshakes(*config.MaxPendingHandshakes))
+	}
 	if serviceOpts.OnNewConnection != nil {
 		dtlsOpts = append(dtlsOpts, options.WithOnNewConn(func(coapConn *coapUdpClient.Conn) {
 			serviceOpts.OnNewConnection(coapConn)

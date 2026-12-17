@@ -27,7 +27,8 @@ type Config struct {
 	// MaxConnections limits the connections served at once; zero means no limit.
 	MaxConnections uint32 `yaml:"maxConnections" json:"maxConnections"`
 	// MaxPendingHandshakes limits the concurrent TLS/DTLS handshakes; zero means no limit.
-	MaxPendingHandshakes uint32                  `yaml:"maxPendingHandshakes" json:"maxPendingHandshakes"`
+	// When it is not set, the go-coap default (1024) applies.
+	MaxPendingHandshakes *uint32                 `yaml:"maxPendingHandshakes,omitempty" json:"maxPendingHandshakes,omitempty"`
 	BlockwiseTransfer    BlockwiseTransferConfig `yaml:"blockwiseTransfer" json:"blockwiseTransfer"`
 	TLS                  TLSConfig               `yaml:"tls" json:"tls"`
 	InactivityMonitor    *InactivityMonitor      `yaml:"inactivityMonitor,omitempty" json:"inactivityMonitor,omitempty"`

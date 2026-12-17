@@ -405,7 +405,7 @@ func TestMaxConnectionsTCP(t *testing.T) {
 		MaxMessageSize:       1024,
 		MessagePoolSize:      1024,
 		MaxConnections:       1,
-		MaxPendingHandshakes: 1,
+		MaxPendingHandshakes: new(uint32(1)),
 		BlockwiseTransfer: BlockwiseTransferConfig{
 			Enabled: true,
 			SZX:     "1024",
