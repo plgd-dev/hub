@@ -1,0 +1,26 @@
+name: OSS scanner image
+
+on:
+  pull_request:
+    paths:
+      - ".oss-scanner/**"
+      - ".github/workflows/test-oss-scanner.yml"
+      - "go.mod"
+      - "go.sum"
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Build and verify image
+        run: docker build --progress=plain -f .oss-scanner/Dockerfile .
