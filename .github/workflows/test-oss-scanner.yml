@@ -2,11 +2,6 @@ name: OSS scanner image
 
 on:
   pull_request:
-    paths:
-      - ".oss-scanner/**"
-      - ".github/workflows/test-oss-scanner.yml"
-      - "go.mod"
-      - "go.sum"
   push:
     branches:
       - main
