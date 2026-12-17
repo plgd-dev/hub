@@ -1576,6 +1576,10 @@ coapgateway:
       messagePoolSize: 1000
       requireBatchObserveEnabled: true
       messageQueueSize: 16
+      # -- Maximum number of connections served at once. Zero means no limit.
+      maxConnections: 0
+      # -- Maximum number of concurrent TLS/DTLS handshakes; at the limit the oldest handshake is cancelled. Zero means no limit.
+      maxPendingHandshakes: 1024
       keepAlive:
         timeout: 20s
       blockwiseTransfer:
@@ -4035,6 +4039,10 @@ deviceProvisioningService:
       address: ""
       maxMessageSize: 262144
       messagePoolSize: 1000
+      # -- Maximum number of connections served at once. Zero means no limit.
+      maxConnections: 0
+      # -- Maximum number of concurrent TLS/DTLS handshakes; at the limit the oldest handshake is cancelled. Zero means no limit.
+      maxPendingHandshakes: 1024
       protocols: ["tcp"]
       inactivityMonitor:
         timeout: 20s

@@ -41,6 +41,8 @@ data:
         messagePoolSize: {{ .apis.coap.messagePoolSize }}
         requireBatchObserveEnabled: {{ .apis.coap.requireBatchObserveEnabled }}
         messageQueueSize: {{ .apis.coap.messageQueueSize }}
+        maxConnections: {{ .apis.coap.maxConnections | default 0 }}
+        maxPendingHandshakes: {{ .apis.coap.maxPendingHandshakes | default 0 }}
         keepAlive:
           timeout: {{ .apis.coap.keepAlive.timeout }}
         blockwiseTransfer:

@@ -12,6 +12,8 @@ apis:
     address: 0.0.0.0:15684
     maxMessageSize: 262144
     messagePoolSize: 1000
+    maxConnections: 0
+    maxPendingHandshakes: 1024
     protocols: [tcp]
     inactivityMonitor:
       timeout: 20s

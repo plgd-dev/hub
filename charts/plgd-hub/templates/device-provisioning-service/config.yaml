@@ -29,6 +29,8 @@ data:
           - {{ toYaml . | quote }}
         {{- end }}
         messagePoolSize: {{ .apis.coap.messagePoolSize }}
+        maxConnections: {{ .apis.coap.maxConnections | default 0 }}
+        maxPendingHandshakes: {{ .apis.coap.maxPendingHandshakes | default 0 }}
         inactivityMonitor:
           timeout: {{ .apis.coap.inactivityMonitor.timeout }}
         blockwiseTransfer:
