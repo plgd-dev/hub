@@ -3,13 +3,18 @@
 # environment the tests read, the way `make env` and the hub-test image do,
 # but without Docker and without network access.
 #
-#   eval "$(.oss-scanner/test-env.sh start)"   # start the services, export the environment
-#   go test -tags=test -p 1 ./identity-store/service/...
+#   test_env="$(.oss-scanner/test-env.sh start)" && eval "$test_env" &&
+#     go test -tags=test -p 1 ./identity-store/service/...
 #   .oss-scanner/test-env.sh stop
+#
+# Check the status of start before evaluating its output: on failure it prints
+# nothing and the tests would run without the environment.
 #
 # Tests that need an IoT device simulator (iotivity-lite) or ScyllaDB are not
 # covered: neither is available in the image.
 set -euo pipefail
+# The directory holds private keys of the test certificates: keep it private.
+umask 077
 
 ENV_DIR="${HUB_TEST_ENV_DIR:-/tmp/hub-test-env}"
 CERT_DIR="${ENV_DIR}/certs"
@@ -94,17 +99,49 @@ start_mongo() {
 	wait_for "mongod primary" mongo_shell --eval "if (!db.hello().isWritablePrimary) { quit(1) }"
 }
 
+# Succeeds when the nats-server with the PID is running and has logged that it
+# is ready (it listens on its port), so another process on the port does not
+# count.
+nats_ready() {
+	local pid=$1 logfile=$2
+	kill -0 "${pid}" 2>/dev/null && grep -q "Server is ready" "${logfile}" 2>/dev/null
+}
+
 start_nats() {
 	local name=$1 port=$2
-	if [[ -f "${ENV_DIR}/${name}.pid" ]] && kill -0 "$(cat "${ENV_DIR}/${name}.pid")" 2>/dev/null; then
+	local pidfile="${ENV_DIR}/${name}.pid" logfile="${ENV_DIR}/${name}.log"
+	if [[ -f "${pidfile}" ]] && nats_ready "$(cat "${pidfile}")" "${logfile}"; then
 		return
 	fi
+	rm -f "${pidfile}" "${logfile}"
 	mkdir -p "${ENV_DIR}/jetstream/${name}"
 	# Detach from stdout: callers read the environment with "$(... start)".
 	nats-server --jetstream --store_dir "${ENV_DIR}/jetstream/${name}" --addr localhost --port "${port}" \
 		--tls --tlsverify --tlscert="${CERT_DIR}/http.crt" --tlskey="${CERT_DIR}/http.key" --tlscacert="${CERT_DIR}/root_ca.crt" \
-		--pid "${ENV_DIR}/${name}.pid" --log "${ENV_DIR}/${name}.log" </dev/null >/dev/null 2>&1 &
-	wait_for "nats-server ${name}" bash -c "exec 3<>/dev/tcp/127.0.0.1/${port}"
+		--pid "${pidfile}" --log "${logfile}" </dev/null >/dev/null 2>&1 &
+	local pid=$!
+	for _ in $(seq 1 60); do
+		if ! kill -0 "${pid}" 2>/dev/null; then
+			log "nats-server ${name} exited, see ${logfile}"
+			return 1
+		fi
+		if nats_ready "${pid}" "${logfile}"; then
+			return 0
+		fi
+		sleep 1
+	done
+	log "nats-server ${name} did not start, see ${logfile}"
+	return 1
+}
+
+prepare_env_dir() {
+	mkdir -p "${ENV_DIR}"
+	# The default path is predictable: refuse a directory of another user.
+	if [[ ! -O "${ENV_DIR}" ]]; then
+		log "${ENV_DIR} is not owned by the current user"
+		return 1
+	fi
+	chmod 700 "${ENV_DIR}"
 }
 
 print_environment() {
@@ -149,6 +186,7 @@ stop() {
 
 case "${1:-}" in
 start)
+	prepare_env_dir
 	generate_certificates
 	generate_private_keys
 	start_mongo

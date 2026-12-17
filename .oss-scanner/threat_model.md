@@ -164,10 +164,14 @@ servers (JetStream with TLS) and generates the test certificates and
 keys:
 
 ```bash
-eval "$(.oss-scanner/test-env.sh start)"
-go test -tags=test -p 1 ./identity-store/service/...
+test_env="$(.oss-scanner/test-env.sh start)" && eval "$test_env" &&
+  go test -tags=test -p 1 ./identity-store/service/...
 .oss-scanner/test-env.sh stop
 ```
+
+Check the status of `start` before evaluating its output: if a service
+cannot start, it prints nothing and the tests would run without the
+environment.
 
 Use `-p 1`: the tests share fixed ports and databases.
 
