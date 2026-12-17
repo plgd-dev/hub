@@ -166,12 +166,14 @@ keys:
 ```bash
 test_env="$(.oss-scanner/test-env.sh start)" && eval "$test_env" &&
   go test -tags=test -p 1 ./identity-store/service/...
+status=$?
 .oss-scanner/test-env.sh stop
+exit $status
 ```
 
 Check the status of `start` before evaluating its output: if a service
 cannot start, it prints nothing and the tests would run without the
-environment.
+environment. Keep the status for the end: `stop` succeeds anyway.
 
 Use `-p 1`: the tests share fixed ports and databases.
 

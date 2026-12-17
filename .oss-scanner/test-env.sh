@@ -5,10 +5,13 @@
 #
 #   test_env="$(.oss-scanner/test-env.sh start)" && eval "$test_env" &&
 #     go test -tags=test -p 1 ./identity-store/service/...
+#   status=$?
 #   .oss-scanner/test-env.sh stop
+#   exit $status
 #
 # Check the status of start before evaluating its output: on failure it prints
-# nothing and the tests would run without the environment.
+# nothing and the tests would run without the environment. Keep the status of
+# the tests, stop succeeds anyway.
 #
 # Tests that need an IoT device simulator (iotivity-lite) or ScyllaDB are not
 # covered: neither is available in the image.
@@ -99,33 +102,61 @@ start_mongo() {
 	wait_for "mongod primary" mongo_shell --eval "if (!db.hello().isWritablePrimary) { quit(1) }"
 }
 
-# Succeeds when the nats-server with the PID is running and has logged that it
-# is ready (it listens on its port), so another process on the port does not
-# count.
+# Succeeds when the process is the nats-server this script started for the
+# name (checked by its command line, so a reused PID does not count).
+nats_is_ours() {
+	local pid=$1 name=$2
+	[[ "${pid}" =~ ^[0-9]+$ ]] && [[ -r "/proc/${pid}/cmdline" ]] &&
+		tr '\0' ' ' <"/proc/${pid}/cmdline" | grep -qF -- "--store_dir ${ENV_DIR}/jetstream/${name} "
+}
+
+# Succeeds when our nats-server has logged that it is ready, that is, it
+# listens on its port.
 nats_ready() {
-	local pid=$1 logfile=$2
-	kill -0 "${pid}" 2>/dev/null && grep -q "Server is ready" "${logfile}" 2>/dev/null
+	local pid=$1 name=$2
+	nats_is_ours "${pid}" "${name}" && grep -q "Server is ready" "${ENV_DIR}/${name}.log" 2>/dev/null
+}
+
+# Stops our nats-server recorded in the PID file and removes the file.
+stop_nats() {
+	local name=$1
+	local pidfile="${ENV_DIR}/${name}.pid"
+	[[ -f "${pidfile}" ]] || return 0
+	local pid
+	pid=$(cat "${pidfile}")
+	if nats_is_ours "${pid}" "${name}"; then
+		kill "${pid}" 2>/dev/null || true
+		for _ in $(seq 1 30); do
+			kill -0 "${pid}" 2>/dev/null || break
+			sleep 1
+		done
+	fi
+	rm -f "${pidfile}"
 }
 
 start_nats() {
 	local name=$1 port=$2
 	local pidfile="${ENV_DIR}/${name}.pid" logfile="${ENV_DIR}/${name}.log"
-	if [[ -f "${pidfile}" ]] && nats_ready "$(cat "${pidfile}")" "${logfile}"; then
+	if [[ -f "${pidfile}" ]] && nats_ready "$(cat "${pidfile}")" "${name}"; then
 		return
 	fi
-	rm -f "${pidfile}" "${logfile}"
+	# A server from an interrupted start that is not ready: stop it first.
+	stop_nats "${name}"
+	rm -f "${logfile}"
 	mkdir -p "${ENV_DIR}/jetstream/${name}"
 	# Detach from stdout: callers read the environment with "$(... start)".
 	nats-server --jetstream --store_dir "${ENV_DIR}/jetstream/${name}" --addr localhost --port "${port}" \
 		--tls --tlsverify --tlscert="${CERT_DIR}/http.crt" --tlskey="${CERT_DIR}/http.key" --tlscacert="${CERT_DIR}/root_ca.crt" \
-		--pid "${pidfile}" --log "${logfile}" </dev/null >/dev/null 2>&1 &
+		--log "${logfile}" </dev/null >/dev/null 2>&1 &
 	local pid=$!
+	# Record the PID right away, so that stop finds the server in any case.
+	echo "${pid}" >"${pidfile}"
 	for _ in $(seq 1 60); do
 		if ! kill -0 "${pid}" 2>/dev/null; then
 			log "nats-server ${name} exited, see ${logfile}"
 			return 1
 		fi
-		if nats_ready "${pid}" "${logfile}"; then
+		if nats_ready "${pid}" "${name}"; then
 			return 0
 		fi
 		sleep 1
@@ -134,13 +165,19 @@ start_nats() {
 	return 1
 }
 
-prepare_env_dir() {
-	mkdir -p "${ENV_DIR}"
-	# The default path is predictable: refuse a directory of another user.
-	if [[ ! -O "${ENV_DIR}" ]]; then
-		log "${ENV_DIR} is not owned by the current user"
+# The default path is predictable: refuse a directory of another user before
+# reading anything from it.
+check_env_dir_owner() {
+	if [[ -e "${ENV_DIR}" && ( ! -d "${ENV_DIR}" || -L "${ENV_DIR}" || ! -O "${ENV_DIR}" ) ]]; then
+		log "${ENV_DIR} is not a directory owned by the current user"
 		return 1
 	fi
+}
+
+prepare_env_dir() {
+	check_env_dir_owner
+	mkdir -p "${ENV_DIR}"
+	check_env_dir_owner
 	chmod 700 "${ENV_DIR}"
 }
 
@@ -173,11 +210,10 @@ print_environment() {
 }
 
 stop() {
+	[[ -e "${ENV_DIR}" ]] || return 0
+	check_env_dir_owner
 	for name in nats nats-cloud-connector; do
-		if [[ -f "${ENV_DIR}/${name}.pid" ]]; then
-			kill "$(cat "${ENV_DIR}/${name}.pid")" 2>/dev/null || true
-			rm -f "${ENV_DIR}/${name}.pid"
-		fi
+		stop_nats "${name}"
 	done
 	if [[ -d "${ENV_DIR}/mongo" ]]; then
 		mongod --shutdown --dbpath "${ENV_DIR}/mongo" >/dev/null 2>&1 || true
