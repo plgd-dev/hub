@@ -54,7 +54,8 @@ RUN go build ./... \
 # Check the offline test environment with tests that need only MongoDB and
 # NATS. Left out: CQL stores (need ScyllaDB), the NATS reconnect test (needs
 # Docker) and snippet-service tests that need a device simulator.
-RUN eval "$(.oss-scanner/test-env.sh start)" \
+RUN test_env="$(.oss-scanner/test-env.sh start)" || { status=$?; .oss-scanner/test-env.sh stop; exit $status; }; \
+    eval "$test_env" \
     && go test -tags=test -p 1 -timeout=30m $(go list -tags=test \
         ./coap-gateway/coapconv/... \
         ./identity-store/... \

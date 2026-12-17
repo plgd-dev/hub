@@ -24,7 +24,10 @@ log() {
 }
 
 generate_certificates() {
-	[[ -f "${CERT_DIR}/root_ca.crt" ]] && return
+	# The marker is written only after every file was generated, so an
+	# interrupted run starts again from scratch.
+	[[ -f "${CERT_DIR}/.complete" ]] && return
+	rm -rf "${CERT_DIR}"
 	mkdir -p "${CERT_DIR}/device"
 	local common=(--cert.signatureAlgorithm="${SIGN_ALG}" --cert.ellipticCurve="${CURVE}")
 	cert-tool --cmd.generateRootCA --outCert="${CERT_DIR}/root_ca.crt" --outKey="${CERT_DIR}/root_ca.key" \
@@ -46,14 +49,17 @@ generate_certificates() {
 		--outCert="${CERT_DIR}/device/mfgcrt.pem" --outKey="${CERT_DIR}/device/mfgkey.pem" "${common[@]}" >/dev/null
 	cert-tool --cmd.generateRootCA --cert.subject.cn=RootCA --cert.validFrom=2000-01-01T12:00:00Z --cert.validFor=876000h \
 		--outCert="${CERT_DIR}/device/root_ca_alt.crt" --outKey="${CERT_DIR}/device/root_ca_alt.key" "${common[@]}" >/dev/null
+	touch "${CERT_DIR}/.complete"
 }
 
 generate_private_keys() {
-	[[ -f "${KEY_DIR}/idTokenKey.pem" ]] && return
+	[[ -f "${KEY_DIR}/.complete" ]] && return
+	rm -rf "${KEY_DIR}"
 	mkdir -p "${KEY_DIR}"
 	openssl genrsa -out "${KEY_DIR}/idTokenKey.pem" 4096 2>/dev/null
 	openssl ecparam -name prime256v1 -genkey -noout -out "${KEY_DIR}/accessTokenKey.pem"
 	openssl ecparam -name prime256v1 -genkey -noout -out "${KEY_DIR}/m2mAccessTokenKey.pem"
+	touch "${KEY_DIR}/.complete"
 }
 
 wait_for() {
@@ -75,14 +81,15 @@ mongo_shell() {
 }
 
 start_mongo() {
-	if mongo_shell --eval "db.adminCommand('ping')" >/dev/null 2>&1; then
-		return
+	if ! mongo_shell --eval "db.adminCommand('ping')" >/dev/null 2>&1; then
+		mkdir -p "${ENV_DIR}/mongo"
+		mongod --fork --logpath "${ENV_DIR}/mongo.log" --dbpath "${ENV_DIR}/mongo" --bind_ip localhost --port 27017 \
+			--replSet rs0 --wiredTigerCacheSizeGB 1 \
+			--tlsMode requireTLS --tlsCAFile "${CERT_DIR}/root_ca.crt" --tlsCertificateKeyFile "${CERT_DIR}/mongo.key" >/dev/null
+		wait_for mongod mongo_shell --eval "db.adminCommand('ping')"
 	fi
-	mkdir -p "${ENV_DIR}/mongo"
-	mongod --fork --logpath "${ENV_DIR}/mongo.log" --dbpath "${ENV_DIR}/mongo" --bind_ip localhost --port 27017 \
-		--replSet rs0 --wiredTigerCacheSizeGB 1 \
-		--tlsMode requireTLS --tlsCAFile "${CERT_DIR}/root_ca.crt" --tlsCertificateKeyFile "${CERT_DIR}/mongo.key" >/dev/null
-	wait_for mongod mongo_shell --eval "db.adminCommand('ping')"
+	# A running mongod may come from an interrupted start: always make sure
+	# the replica set is initiated and has a primary.
 	mongo_shell --eval "try { rs.status() } catch (e) { rs.initiate({_id: 'rs0', members: [{_id: 0, host: 'localhost:27017'}]}) }" >/dev/null
 	wait_for "mongod primary" mongo_shell --eval "if (!db.hello().isWritablePrimary) { quit(1) }"
 }
@@ -101,26 +108,31 @@ start_nats() {
 }
 
 print_environment() {
-	cat <<EOF
-export TEST_CLOUD_SID=${CLOUD_SID}
-export LISTEN_FILE_CA_POOL=${CERT_DIR}/root_ca.crt
-export LISTEN_FILE_CERT_DIR_PATH=${CERT_DIR}
-export LISTEN_FILE_CERT_NAME=http.crt
-export LISTEN_FILE_CERT_KEY_NAME=http.key
-export TEST_COAP_GW_CERT_FILE=${CERT_DIR}/coap.crt
-export TEST_COAP_GW_KEY_FILE=${CERT_DIR}/coap.key
-export TEST_ROOT_CA_CERT=${CERT_DIR}/root_ca.crt
-export TEST_ROOT_CA_KEY=${CERT_DIR}/root_ca.key
-export TEST_DPS_ROOT_CA_CERT_ALT=${CERT_DIR}/device/root_ca_alt.crt
-export TEST_DPS_ROOT_CA_KEY_ALT=${CERT_DIR}/device/root_ca_alt.key
-export TEST_DPS_INTERMEDIATE_CA_CERT=${CERT_DIR}/device/intermediatecacrt.pem
-export TEST_DPS_INTERMEDIATE_CA_KEY=${CERT_DIR}/device/intermediatecakey.pem
-export TEST_OAUTH_SERVER_ID_TOKEN_PRIVATE_KEY=${KEY_DIR}/idTokenKey.pem
-export TEST_OAUTH_SERVER_ACCESS_TOKEN_PRIVATE_KEY=${KEY_DIR}/accessTokenKey.pem
-export M2M_OAUTH_SERVER_PRIVATE_KEY=${KEY_DIR}/m2mAccessTokenKey.pem
-export TEST_HTTP_GW_WWW_ROOT=${SRC_DIR}/http-gateway/web/public
-export TEST_DATABASE=mongodb
-EOF
+	local -a vars=(
+		"TEST_CLOUD_SID=${CLOUD_SID}"
+		"LISTEN_FILE_CA_POOL=${CERT_DIR}/root_ca.crt"
+		"LISTEN_FILE_CERT_DIR_PATH=${CERT_DIR}"
+		"LISTEN_FILE_CERT_NAME=http.crt"
+		"LISTEN_FILE_CERT_KEY_NAME=http.key"
+		"TEST_COAP_GW_CERT_FILE=${CERT_DIR}/coap.crt"
+		"TEST_COAP_GW_KEY_FILE=${CERT_DIR}/coap.key"
+		"TEST_ROOT_CA_CERT=${CERT_DIR}/root_ca.crt"
+		"TEST_ROOT_CA_KEY=${CERT_DIR}/root_ca.key"
+		"TEST_DPS_ROOT_CA_CERT_ALT=${CERT_DIR}/device/root_ca_alt.crt"
+		"TEST_DPS_ROOT_CA_KEY_ALT=${CERT_DIR}/device/root_ca_alt.key"
+		"TEST_DPS_INTERMEDIATE_CA_CERT=${CERT_DIR}/device/intermediatecacrt.pem"
+		"TEST_DPS_INTERMEDIATE_CA_KEY=${CERT_DIR}/device/intermediatecakey.pem"
+		"TEST_OAUTH_SERVER_ID_TOKEN_PRIVATE_KEY=${KEY_DIR}/idTokenKey.pem"
+		"TEST_OAUTH_SERVER_ACCESS_TOKEN_PRIVATE_KEY=${KEY_DIR}/accessTokenKey.pem"
+		"M2M_OAUTH_SERVER_PRIVATE_KEY=${KEY_DIR}/m2mAccessTokenKey.pem"
+		"TEST_HTTP_GW_WWW_ROOT=${SRC_DIR}/http-gateway/web/public"
+		"TEST_DATABASE=mongodb"
+	)
+	local var
+	# Quote the values so that the output can be evaluated by sh and bash.
+	for var in "${vars[@]}"; do
+		printf "export %s='%s'\n" "${var%%=*}" "$(printf '%s' "${var#*=}" | sed "s/'/'\\\\''/g")"
+	done
 }
 
 stop() {

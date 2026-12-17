@@ -176,7 +176,10 @@ Docker itself or ScyllaDB (the `cqldb` packages) do not run in the image. To rep
 client with [go-coap](https://github.com/plgd-dev/go-coap) (see
 `coap-gateway/test`), or use the in-process virtual
 devices in `test/virtual-device`. The `test/service` package starts the
-hub services in-process.
+hub services in-process. Before it starts them it drops every MongoDB
+database except `admin`, `config` and `local`, so run it only against
+the disposable MongoDB that `test-env.sh` starts, never against a
+database with data you want to keep.
 
 Look into:
 
