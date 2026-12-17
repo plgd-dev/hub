@@ -19,15 +19,20 @@ const (
 
 // Config represents configuration of coap service
 type Config struct {
-	Addr              string                  `yaml:"address" json:"address"`
-	Protocols         []Protocol              `yaml:"protocols" json:"protocols"`
-	MaxMessageSize    uint32                  `yaml:"maxMessageSize" json:"maxMessageSize"`
-	MessagePoolSize   uint32                  `yaml:"messagePoolSize" json:"messagePoolSize"`
-	MessageQueueSize  int                     `yaml:"messageQueueSize" json:"messageQueueSize"`
-	BlockwiseTransfer BlockwiseTransferConfig `yaml:"blockwiseTransfer" json:"blockwiseTransfer"`
-	TLS               TLSConfig               `yaml:"tls" json:"tls"`
-	InactivityMonitor *InactivityMonitor      `yaml:"inactivityMonitor,omitempty" json:"inactivityMonitor,omitempty"`
-	KeepAlive         *KeepAlive              `yaml:"keepAlive,omitempty" json:"keepAlive,omitempty"`
+	Addr             string     `yaml:"address" json:"address"`
+	Protocols        []Protocol `yaml:"protocols" json:"protocols"`
+	MaxMessageSize   uint32     `yaml:"maxMessageSize" json:"maxMessageSize"`
+	MessagePoolSize  uint32     `yaml:"messagePoolSize" json:"messagePoolSize"`
+	MessageQueueSize int        `yaml:"messageQueueSize" json:"messageQueueSize"`
+	// MaxConnections limits the connections served at once; zero means no limit.
+	MaxConnections uint32 `yaml:"maxConnections" json:"maxConnections"`
+	// MaxPendingHandshakes limits the concurrent TLS/DTLS handshakes; zero means no limit.
+	// When it is not set, the go-coap default (1024) applies.
+	MaxPendingHandshakes *uint32                 `yaml:"maxPendingHandshakes,omitempty" json:"maxPendingHandshakes,omitempty"`
+	BlockwiseTransfer    BlockwiseTransferConfig `yaml:"blockwiseTransfer" json:"blockwiseTransfer"`
+	TLS                  TLSConfig               `yaml:"tls" json:"tls"`
+	InactivityMonitor    *InactivityMonitor      `yaml:"inactivityMonitor,omitempty" json:"inactivityMonitor,omitempty"`
+	KeepAlive            *KeepAlive              `yaml:"keepAlive,omitempty" json:"keepAlive,omitempty"`
 }
 
 func (c *Config) GetTimeout() time.Duration {

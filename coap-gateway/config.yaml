@@ -19,6 +19,8 @@ apis:
     messagePoolSize: 1000
     requireBatchObserveEnabled: true
     messageQueueSize: 16
+    maxConnections: 0
+    maxPendingHandshakes: 1024
     keepAlive:
       timeout: 20s
     blockwiseTransfer:

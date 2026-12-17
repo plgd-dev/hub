@@ -46,6 +46,8 @@ CoAP API as specified in the [workflow](./workflow.puml).
 | `apis.coap.protocols` | []string | `Protocol for coap connection. The supported values are: "tcp", "udp" .` | `["tcp"]` |
 | `apis.coap.maxMessageSize` | int | `Max message size which can be sent/received via coap. i.e. 256*1024 = 262144 bytes.` | `262144` |
 | `apis.coap.messagePoolSize` | int | `Defines the maximum preallocated messages in the pool for parse/create coap messages.` | `1000` |
+| `apis.coap.maxConnections` | uint32 | `Maximum number of connections served at once. Zero means no limit.` | `0` |
+| `apis.coap.maxPendingHandshakes` | uint32 | `Maximum number of concurrent TLS/DTLS handshakes; at the limit the oldest handshake is cancelled. Zero means no limit; when not set, the default 1024 applies.` | `1024` |
 | `apis.coap.inactivityMonitor.timeout` | string | `Time limit to close inactive connection.` | `20s` |
 | `apis.coap.blockwiseTransfer.enabled` | bool | `If true, enable blockwise transfer of coap messages.` | `true` |
 | `apis.coap.blockwiseTransfer.blockSize` | int | `Size of blockwise transfer block.` | `1024` |

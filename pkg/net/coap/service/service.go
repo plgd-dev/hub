@@ -116,13 +116,14 @@ func New(ctx context.Context, config Config, router *mux.Router, fileWatcher *fs
 		coapTcpServer.Option
 		coapDtlsServer.Option
 		coapUdpServer.Option
-	}, 0, 8)
+	}, 0, 9)
 	opts = append(opts, options.WithBlockwise(config.BlockwiseTransfer.Enabled, blockWiseTransferSZX, config.GetTimeout()))
 	opts = append(opts, options.WithMux(router))
 	opts = append(opts, options.WithContext(ctx))
 	opts = append(opts, options.WithMessagePool(serviceOpts.MessagePool))
 	opts = append(opts, options.WithMaxMessageSize(config.MaxMessageSize))
 	opts = append(opts, options.WithReceivedMessageQueueSize(config.MessageQueueSize))
+	opts = append(opts, options.WithMaxConnections(config.MaxConnections))
 	opts = append(opts, options.WithErrors(func(e error) {
 		logger.Errorf("plgd/go-coap: %w", e)
 	}))
