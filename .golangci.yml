@@ -150,10 +150,6 @@ linters:
         path: grpc-gateway/client/subscription.go
         text: 'SA1019:'
       - linters:
-          - staticcheck
-        # moving to the options-based pion/dtls API is a separate change
-        text: 'SA1019: github\.com/pion/dtls/v3\.Config is deprecated'
-      - linters:
           - dupword
         path: grpc-gateway/client/client.go
       - linters:

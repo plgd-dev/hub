@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/pion/dtls/v3"
+	piondtls "github.com/pion/dtls/v4"
 	coapDtls "github.com/plgd-dev/go-coap/v3/dtls"
 	"github.com/plgd-dev/go-coap/v3/message/pool"
 	"github.com/plgd-dev/go-coap/v3/mux"
@@ -227,9 +227,9 @@ func TestOnClientInactivityUDP(t *testing.T) {
 	time.Sleep(time.Second * 3)
 
 	// test DTLS
-	cUDP, err := coapDtls.Dial(cfg.Addr, &dtls.Config{
-		InsecureSkipVerify: true,
-	}, options.WithContext(ctx))
+	cUDP, err := coapDtls.Dial(cfg.Addr, coapDtls.NewDTLSv4ClientOptions(
+		piondtls.WithInsecureSkipVerify(true),
+	), options.WithContext(ctx))
 	require.NoError(t, err)
 	_, err = cUDP.Get(ctx, "/a")
 	require.NoError(t, err)
@@ -368,9 +368,9 @@ func TestOnClientInactivityCustomUDP(t *testing.T) {
 	time.Sleep(time.Second * 3)
 
 	// test DTLS
-	cUDP, err := coapDtls.Dial(cfg.Addr, &dtls.Config{
-		InsecureSkipVerify: true,
-	}, options.WithContext(ctx))
+	cUDP, err := coapDtls.Dial(cfg.Addr, coapDtls.NewDTLSv4ClientOptions(
+		piondtls.WithInsecureSkipVerify(true),
+	), options.WithContext(ctx))
 	require.NoError(t, err)
 	_, err = cUDP.Get(ctx, "/a")
 	require.NoError(t, err)

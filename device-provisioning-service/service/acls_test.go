@@ -58,7 +58,7 @@ func TestAclsUDP(t *testing.T) {
 	defer cancel()
 
 	tlsCfg := setupTLSConfig(t)
-	c, err := dtls.Dial(dpsCfg.APIs.COAP.Addr, pkgCoapService.TLSConfigToDTLSConfig(tlsCfg), options.WithContext(ctx))
+	c, err := dtls.Dial(dpsCfg.APIs.COAP.Addr, pkgCoapService.TLSConfigToDTLSClientOptions(tlsCfg), options.WithContext(ctx))
 	require.NoError(t, err)
 
 	defer func() {
