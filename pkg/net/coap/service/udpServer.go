@@ -4,7 +4,9 @@ import (
 	"crypto/tls"
 	"fmt"
 
-	"github.com/pion/dtls/v3"
+	piondtls "github.com/pion/dtls/v4"
+	cryptosuite "github.com/pion/dtls/v4/pkg/crypto/ciphersuite"
+	coapDtls "github.com/plgd-dev/go-coap/v3/dtls"
 	coapDtlsServer "github.com/plgd-dev/go-coap/v3/dtls/server"
 	"github.com/plgd-dev/go-coap/v3/net"
 	"github.com/plgd-dev/go-coap/v3/options"
@@ -74,43 +76,78 @@ func newUDPListener(config Config, logger log.Logger) (*udpListener, error) {
 	}, nil
 }
 
-var mapDTLSClientAuth = map[tls.ClientAuthType]dtls.ClientAuthType{
-	tls.NoClientCert:               dtls.NoClientCert,
-	tls.RequestClientCert:          dtls.RequestClientCert,
-	tls.RequireAnyClientCert:       dtls.RequireAnyClientCert,
-	tls.VerifyClientCertIfGiven:    dtls.VerifyClientCertIfGiven,
-	tls.RequireAndVerifyClientCert: dtls.RequireAndVerifyClientCert,
+var mapDTLSClientAuth = map[tls.ClientAuthType]piondtls.ClientAuthType{
+	tls.NoClientCert:               piondtls.NoClientCert,
+	tls.RequestClientCert:          piondtls.RequestClientCert,
+	tls.RequireAnyClientCert:       piondtls.RequireAnyClientCert,
+	tls.VerifyClientCertIfGiven:    piondtls.VerifyClientCertIfGiven,
+	tls.RequireAndVerifyClientCert: piondtls.RequireAndVerifyClientCert,
 }
 
-func toDTLSClientAuth(t tls.ClientAuthType) dtls.ClientAuthType {
+func toDTLSClientAuth(t tls.ClientAuthType) piondtls.ClientAuthType {
 	return mapDTLSClientAuth[t]
 }
 
-func TLSConfigToDTLSConfig(tlsConfig *tls.Config) *dtls.Config {
-	var getClientCertificate func(cri *dtls.CertificateRequestInfo) (*tls.Certificate, error)
-	if tlsConfig.GetClientCertificate != nil {
-		getClientCertificate = func(cri *dtls.CertificateRequestInfo) (*tls.Certificate, error) {
-			return tlsConfig.GetClientCertificate(&tls.CertificateRequestInfo{AcceptableCAs: cri.AcceptableCAs})
-		}
+// dtlsCipherSuites are the DTLS 1.2 cipher suites of OCF devices with certificates.
+var dtlsCipherSuites = []cryptosuite.ID{
+	cryptosuite.TLS_ECDHE_ECDSA_WITH_AES_128_CCM,
+	cryptosuite.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,
+	cryptosuite.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+}
+
+// tlsConfigToDTLSOptions converts the options of tlsConfig shared by DTLS clients and servers.
+func tlsConfigToDTLSOptions(tlsConfig *tls.Config) []piondtls.Option {
+	opts := []piondtls.Option{
+		piondtls.WithCipherSuites(dtlsCipherSuites...),
+		piondtls.WithInsecureSkipVerify(tlsConfig.InsecureSkipVerify),
 	}
-	var getCertificate func(chi *dtls.ClientHelloInfo) (*tls.Certificate, error)
+	if tlsConfig.RootCAs != nil {
+		opts = append(opts, piondtls.WithRootCAs(tlsConfig.RootCAs))
+	}
+	if len(tlsConfig.Certificates) > 0 {
+		opts = append(opts, piondtls.WithCertificates(tlsConfig.Certificates...))
+	}
+	if tlsConfig.VerifyPeerCertificate != nil {
+		opts = append(opts, piondtls.WithVerifyPeerCertificate(tlsConfig.VerifyPeerCertificate))
+	}
+	return opts
+}
+
+// TLSConfigToDTLSServerOptions converts the server side of tlsConfig to pion/dtls options.
+func TLSConfigToDTLSServerOptions(tlsConfig *tls.Config, opts ...piondtls.ServerOption) net.DTLSv4ServerOptions {
+	shared := tlsConfigToDTLSOptions(tlsConfig)
+	serverOpts := make([]piondtls.ServerOption, 0, len(shared)+3+len(opts))
+	for _, o := range shared {
+		serverOpts = append(serverOpts, o)
+	}
+	serverOpts = append(serverOpts, piondtls.WithClientAuth(toDTLSClientAuth(tlsConfig.ClientAuth)))
+	if tlsConfig.ClientCAs != nil {
+		serverOpts = append(serverOpts, piondtls.WithClientCAs(tlsConfig.ClientCAs))
+	}
 	if tlsConfig.GetCertificate != nil {
-		getCertificate = func(chi *dtls.ClientHelloInfo) (*tls.Certificate, error) {
+		serverOpts = append(serverOpts, piondtls.WithGetCertificate(func(chi *piondtls.ClientHelloInfo) (*tls.Certificate, error) {
 			return tlsConfig.GetCertificate(&tls.ClientHelloInfo{ServerName: chi.ServerName})
-		}
+		}))
 	}
-	return &dtls.Config{
-		GetCertificate:        getCertificate,
-		ClientCAs:             tlsConfig.ClientCAs,
-		VerifyPeerCertificate: tlsConfig.VerifyPeerCertificate,
-		RootCAs:               tlsConfig.RootCAs,
-		InsecureSkipVerify:    tlsConfig.InsecureSkipVerify,
-		Certificates:          tlsConfig.Certificates,
-		ServerName:            tlsConfig.ServerName,
-		GetClientCertificate:  getClientCertificate,
-		ClientAuth:            toDTLSClientAuth(tlsConfig.ClientAuth),
-		CipherSuites:          []dtls.CipherSuiteID{dtls.TLS_ECDHE_ECDSA_WITH_AES_128_CCM, dtls.TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256, dtls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384},
+	serverOpts = append(serverOpts, opts...)
+	return net.NewDTLSv4ServerOptions(serverOpts...)
+}
+
+// TLSConfigToDTLSClientOptions converts the client side of tlsConfig to pion/dtls options. The server
+// certificate is verified against tlsConfig.ServerName, or against the dialed host when it is empty.
+func TLSConfigToDTLSClientOptions(tlsConfig *tls.Config, opts ...piondtls.ClientOption) coapDtls.DTLSv4ClientOptions {
+	shared := tlsConfigToDTLSOptions(tlsConfig)
+	clientOpts := make([]piondtls.ClientOption, 0, len(shared)+1+len(opts))
+	for _, o := range shared {
+		clientOpts = append(clientOpts, o)
 	}
+	if tlsConfig.GetClientCertificate != nil {
+		clientOpts = append(clientOpts, piondtls.WithGetClientCertificate(func(cri *piondtls.CertificateRequestInfo) (*tls.Certificate, error) {
+			return tlsConfig.GetClientCertificate(&tls.CertificateRequestInfo{AcceptableCAs: cri.AcceptableCAs})
+		}))
+	}
+	clientOpts = append(clientOpts, opts...)
+	return coapDtls.NewDTLSv4ClientOptions(clientOpts...).WithServerName(tlsConfig.ServerName)
 }
 
 func newDTLSListener(config Config, serviceOpts Options, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) (*dtlsListener, error) {
@@ -124,8 +161,7 @@ func newDTLSListener(config Config, serviceOpts Options, fileWatcher *fsnotify.W
 	if serviceOpts.OverrideTLSConfig != nil {
 		tlsCfg = serviceOpts.OverrideTLSConfig(tlsCfg, coapsTLS.VerifyByCRL)
 	}
-	dtlsCfg := TLSConfigToDTLSConfig(tlsCfg)
-	dtlsCfg.LoggerFactory = logger.DTLSLoggerFactory()
+	dtlsCfg := TLSConfigToDTLSServerOptions(tlsCfg, piondtls.WithLoggerFactory(logger.DTLSLoggerFactory()))
 	listener, err := net.NewDTLSListener("udp", config.Addr, dtlsCfg)
 	if err != nil {
 		closeListener.Execute()

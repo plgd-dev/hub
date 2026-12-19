@@ -313,7 +313,9 @@ func TestProvisioningWithExpiredCertificate(t *testing.T) {
 	caCfg.Signer.ValidFrom = caCfgSignerValidFrom
 	caCfg.Signer.ExpiresIn = time.Second
 	caShutdown = caService.New(t, caCfg)
-	defer caShutdown()
+	defer func() {
+		caShutdown()
+	}()
 
 	const expectedSuccessCount = 1
 	h := test.NewRequestHandlerWithCounter(t, dpsCfg, nil,
@@ -345,6 +347,22 @@ func TestProvisioningWithExpiredCertificate(t *testing.T) {
 	shortCtx = pkgGrpc.CtxWithToken(shortCtx, token)
 	err = h.Verify(shortCtx)
 	require.Error(t, err)
+	h.StopDps()
+
+	// the device has no identity certificate now, so it cannot be disowned:
+	// sign with a valid certificate again and wait for the provisioning
+	caShutdown()
+	caCfg.Signer.ExpiresIn = time.Hour * 2
+	caShutdown = caService.New(t, caCfg)
+
+	rh = newTestRequestHandler(t, dpsCfg, defaultTestDpsHandlerConfig())
+	rh.StartDps(service.WithRequestHandler(rh))
+	defer rh.StopDps()
+	recoverCtx, recoverCancel := context.WithTimeout(context.Background(), time.Minute)
+	defer recoverCancel()
+	recoverCtx = pkgGrpc.CtxWithToken(recoverCtx, token)
+	err = rh.Verify(recoverCtx)
+	require.NoError(t, err)
 }
 
 type checkAuthCountsFn func(verifyCertificateCount, verifyConnectionCount uint64) bool

@@ -14,12 +14,14 @@ import (
 	"time"
 
 	"github.com/google/uuid"
-	"github.com/pion/dtls/v3"
+	piondtls "github.com/pion/dtls/v4"
+	cryptosuite "github.com/pion/dtls/v4/pkg/crypto/ciphersuite"
 	deviceClient "github.com/plgd-dev/device/v2/client"
 	"github.com/plgd-dev/device/v2/pkg/net/coap"
 	"github.com/plgd-dev/device/v2/schema"
 	"github.com/plgd-dev/device/v2/schema/credential"
 	deviceTest "github.com/plgd-dev/device/v2/test"
+	coapDtls "github.com/plgd-dev/go-coap/v3/dtls"
 	"github.com/plgd-dev/go-coap/v3/message"
 	"github.com/plgd-dev/go-coap/v3/message/pool"
 	"github.com/plgd-dev/go-coap/v3/mux"
@@ -400,14 +402,13 @@ func decodeRequest(msg *pool.Message) (credential.CredentialUpdateRequest, messa
 }
 
 func dialDTLS(ctx context.Context, addr string, subject, psk []byte, opts ...udp.Option) (*coap.ClientCloseHandler, error) {
-	cfg := &dtls.Config{
-		PSKIdentityHint: subject,
-		PSK: func([]byte) ([]byte, error) {
-			return psk[:16], nil
-		},
-		CipherSuites: []dtls.CipherSuiteID{dtls.TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA256},
-	}
-	return coap.DialUDPSecure(ctx, addr, cfg, opts...)
+	cfg := coapDtls.NewDTLSv4ClientOptions(
+		piondtls.WithPSK(func() ([]piondtls.PSK, error) {
+			return []piondtls.PSK{{Identity: subject, Key: psk[:16]}}, nil
+		}, nil),
+		piondtls.WithCipherSuites(cryptosuite.TLS_ECDHE_PSK_WITH_AES_128_CBC_SHA256),
+	).WithoutHostnameVerification()
+	return coap.DialUDPSecureV4(ctx, addr, cfg, opts...)
 }
 
 func findSecureUDPEndpoint(ctx context.Context) (kitNet.Addr, error) {
