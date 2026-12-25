@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -22,6 +23,37 @@ func (s *CertificateAuthorityServer) validateRequest(csr []byte) error {
 	}
 	if infoData.CertificateCommonNameID == s.hubID {
 		return fmt.Errorf("common name contains same value as hub id(%v)", s.hubID)
+	}
+	return validateCommonNameUUID(infoData.CertificateCommonName, s.hubID)
+}
+
+// commonNameUUID returns the UUID of a common name in the form uuid:<UUID>, parsed the same way as the
+// consumers of the certificates (devices, coap-gateway) parse it: the prefix is case-insensitive and any
+// form accepted by uuid.Parse is allowed.
+func commonNameUUID(commonName string) (uuid.UUID, bool) {
+	parts := strings.Split(commonName, ":")
+	if len(parts) != 2 || !strings.EqualFold(parts[0], "uuid") {
+		return uuid.Nil, false
+	}
+	id, err := uuid.Parse(parts[1])
+	if err != nil {
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+// validateCommonNameUUID requires a common name that consumers read as a UUID to be in the canonical form
+// uuid:<lowercase UUID with hyphens>, so the ownership checks see the same identity as the consumers.
+func validateCommonNameUUID(commonName, hubID string) error {
+	id, ok := commonNameUUID(commonName)
+	if !ok {
+		return nil
+	}
+	if commonName != "uuid:"+id.String() {
+		return fmt.Errorf("common name %v is not in the canonical form uuid:%v", commonName, id.String())
+	}
+	if strings.EqualFold(id.String(), hubID) {
+		return fmt.Errorf("common name contains same value as hub id(%v)", hubID)
 	}
 	return nil
 }

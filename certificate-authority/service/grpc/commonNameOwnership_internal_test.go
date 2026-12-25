@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"encoding/pem"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -306,6 +307,41 @@ func TestSignDropsSubjectAlternativeNames(t *testing.T) {
 			require.Empty(t, certs[0].DNSNames)
 			require.Empty(t, certs[0].IPAddresses)
 			require.False(t, certs[0].IsCA)
+		})
+	}
+}
+
+func TestValidateCommonNameUUID(t *testing.T) {
+	const hubID = "6a9b5a66-6a2f-4b0e-9d6b-d1f7b9a1a7e1"
+	const deviceID = "9d017fad-2961-4fcc-94a9-1e1291a88ffc"
+	tests := []struct {
+		name       string
+		commonName string
+		wantErr    bool
+	}{
+		{name: "canonical", commonName: "uuid:" + deviceID},
+		{name: "not a uuid common name", commonName: "hub-service"},
+		{name: "other prefix", commonName: "id:" + strings.ToUpper(deviceID)},
+		{name: "uppercase uuid", commonName: "uuid:" + strings.ToUpper(deviceID), wantErr: true},
+		{name: "uppercase prefix", commonName: "UUID:" + deviceID, wantErr: true},
+		{name: "without hyphens", commonName: "uuid:" + strings.ReplaceAll(deviceID, "-", ""), wantErr: true},
+		{name: "braces", commonName: "uuid:{" + deviceID + "}", wantErr: true},
+		{name: "urn form", commonName: "uuid:urn:uuid:" + deviceID},
+		{name: "hub id", commonName: "uuid:" + hubID, wantErr: true},
+		{name: "hub id configured in uppercase", commonName: "uuid:" + hubID, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			hub := hubID
+			if tt.name == "hub id configured in uppercase" {
+				hub = strings.ToUpper(hubID)
+			}
+			err := validateCommonNameUUID(tt.commonName, hub)
+			if tt.wantErr {
+				require.Error(t, err)
+				return
+			}
+			require.NoError(t, err)
 		})
 	}
 }

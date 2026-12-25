@@ -27,6 +27,13 @@ var deviceIDKeyQueryIndex = mongo.IndexModel{
 	},
 }
 
+// ownerKeyQueryIndex serves queries by owner only, e.g. the check whether a UUID is used by another owner.
+var ownerKeyQueryIndex = mongo.IndexModel{
+	Keys: bson.D{
+		{Key: store.OwnerKey, Value: 1},
+	},
+}
+
 var commonNameKeyQueryIndex = mongo.IndexModel{
 	Keys: bson.D{
 		{Key: store.CommonNameKey, Value: 1},
@@ -80,7 +87,7 @@ func New(ctx context.Context, cfg *Config, fileWatcher *fsnotify.Watcher, logger
 		return nil, fmt.Errorf("could not create cert manager: %w", err)
 	}
 	m, err := pkgMongo.NewStoreWithCollections(ctx, &cfg.Mongo, certManager.GetTLSConfig(), tracerProvider, map[string][]mongo.IndexModel{
-		signingRecordsCol: {commonNameKeyQueryIndex, deviceIDKeyQueryIndex},
+		signingRecordsCol: {commonNameKeyQueryIndex, deviceIDKeyQueryIndex, ownerKeyQueryIndex},
 		revocationListCol: nil,
 	})
 	if err != nil {
