@@ -23,7 +23,7 @@ import (
 
 const (
 	serviceName                             = "http-gateway"
-	AuthorizationWhiteListedEndpointsRegexp = `^\/(a$|[^a].*|ap$|a[^p].*|ap[^i].*|api[^/])`
+	AuthorizationWhiteListedEndpointsRegexp = `^\/(a$|[^a].*|ap$|a[^p].*|ap[^i].*|api[^/].*)$`
 )
 
 // New parses configuration and creates new Server with provided store and bus
