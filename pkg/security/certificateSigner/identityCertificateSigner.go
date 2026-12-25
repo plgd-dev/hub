@@ -17,6 +17,11 @@ func NewIdentityCertificateSigner(caCert []*x509.Certificate, caKey crypto.Priva
 		template.UnknownExtKeyUsage = []asn1.ObjectIdentifier{ExtendedKeyUsage_IDENTITY_CERTIFICATE}
 		template.KeyUsage = x509.KeyUsageDigitalSignature | x509.KeyUsageKeyAgreement
 		template.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth}
+		// identity certificates are bound to the common name only
+		template.DNSNames = nil
+		template.IPAddresses = nil
+		template.URIs = nil
+		template.EmailAddresses = nil
 		if cfg.OverrideCertTemplate != nil {
 			return cfg.OverrideCertTemplate(template)
 		}

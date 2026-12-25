@@ -112,7 +112,39 @@ func (s *CertificateAuthorityServer) revokeSigningRecord(ctx context.Context, re
 	return err
 }
 
+// checkCommonNameOwnership verifies that the UUID in the common name is not used by another owner.
+// The UUID is allowed when it is the owner UUID of the caller. Otherwise it must not be the UUID
+// of another owner and it must not be held by an active signing record of another owner.
+func (s *CertificateAuthorityServer) checkCommonNameOwnership(ctx context.Context, signingRecord *pb.SigningRecord) error {
+	deviceID := signingRecord.GetDeviceId()
+	owner := signingRecord.GetOwner()
+	if deviceID == "" || deviceID == owner {
+		return nil
+	}
+	errBelongsToAnotherOwner := fmt.Errorf("common name %v belongs to another owner", signingRecord.GetCommonName())
+	// the UUID is the owner UUID of another owner which has signing records
+	err := s.store.LoadSigningRecords(ctx, deviceID, &store.SigningRecordsQuery{}, func(*store.SigningRecord) error {
+		return errBelongsToAnotherOwner
+	})
+	if err != nil {
+		return err
+	}
+	// the UUID is used by an active signing record of another owner
+	now := time.Now().UnixNano()
+	return s.store.LoadSigningRecords(ctx, "", &store.SigningRecordsQuery{
+		DeviceIdFilter: []string{deviceID},
+	}, func(sr *store.SigningRecord) error {
+		if sr.GetOwner() != owner && sr.GetCredential().GetValidUntilDate() > now {
+			return errBelongsToAnotherOwner
+		}
+		return nil
+	})
+}
+
 func (s *CertificateAuthorityServer) updateSigningRecord(ctx context.Context, signingRecord *pb.SigningRecord) error {
+	if err := s.checkCommonNameOwnership(ctx, signingRecord); err != nil {
+		return err
+	}
 	prevSr, err := s.getSigningRecord(ctx, signingRecord)
 	if err != nil {
 		return err

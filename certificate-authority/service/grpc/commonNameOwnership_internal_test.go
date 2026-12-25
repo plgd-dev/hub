@@ -1,0 +1,311 @@
+package grpc
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"net"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/golang-jwt/jwt/v5"
+	"github.com/google/uuid"
+	"github.com/plgd-dev/hub/v2/certificate-authority/pb"
+	"github.com/plgd-dev/hub/v2/certificate-authority/store"
+	"github.com/plgd-dev/hub/v2/identity-store/events"
+	"github.com/plgd-dev/hub/v2/pkg/log"
+	pkgGrpc "github.com/plgd-dev/hub/v2/pkg/net/grpc"
+	pkgX509 "github.com/plgd-dev/hub/v2/pkg/security/x509"
+	testX509 "github.com/plgd-dev/hub/v2/test/security/x509"
+	"github.com/stretchr/testify/require"
+)
+
+// memStore is an in-memory signing records store, it implements only the methods used by signing.
+type memStore struct {
+	store.Store
+	mutex   sync.Mutex
+	records map[string]*store.SigningRecord
+}
+
+func newMemStore() *memStore {
+	return &memStore{records: make(map[string]*store.SigningRecord)}
+}
+
+func (s *memStore) SupportsRevocationList() bool {
+	return false
+}
+
+func (s *memStore) UpdateSigningRecord(_ context.Context, record *store.SigningRecord) error {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.records[record.GetId()] = record
+	return nil
+}
+
+func matchQuery(sr *store.SigningRecord, query *store.SigningRecordsQuery) bool {
+	if len(query.GetIdFilter()) == 0 && len(query.GetCommonNameFilter()) == 0 && len(query.GetDeviceIdFilter()) == 0 {
+		return true
+	}
+	for _, id := range query.GetIdFilter() {
+		if sr.GetId() == id {
+			return true
+		}
+	}
+	for _, cn := range query.GetCommonNameFilter() {
+		if sr.GetCommonName() == cn {
+			return true
+		}
+	}
+	for _, deviceID := range query.GetDeviceIdFilter() {
+		if sr.GetDeviceId() == deviceID {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *memStore) LoadSigningRecords(_ context.Context, owner string, query *store.SigningRecordsQuery, p store.Process[store.SigningRecord]) error {
+	s.mutex.Lock()
+	records := make([]*store.SigningRecord, 0, len(s.records))
+	for _, sr := range s.records {
+		if owner != "" && sr.GetOwner() != owner {
+			continue
+		}
+		if !matchQuery(sr, query) {
+			continue
+		}
+		records = append(records, sr)
+	}
+	s.mutex.Unlock()
+	for _, sr := range records {
+		if err := p(sr); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+const testOwnerClaim = "sub"
+
+func newTestCertificateAuthorityServer(t *testing.T, s store.Store, hubID string) *CertificateAuthorityServer {
+	rootCert, rootKey := testX509.CreateCACertificate(t)
+	certs, err := pkgX509.ParseX509(rootCert)
+	require.NoError(t, err)
+	signer, err := newSigner(testOwnerClaim, hubID, "", SignerConfig{
+		ValidFrom: "now-1h",
+		ExpiresIn: time.Hour * 2,
+	}, rootKey, certs)
+	require.NoError(t, err)
+	ca := &CertificateAuthorityServer{
+		logger:     log.NewLogger(log.MakeDefaultConfig()),
+		ownerClaim: testOwnerClaim,
+		store:      s,
+		hubID:      hubID,
+	}
+	ca.signer.Store(signer)
+	return ca
+}
+
+func ctxWithOwner(t *testing.T, owner string) context.Context {
+	token, err := jwt.NewWithClaims(jwt.SigningMethodNone, jwt.MapClaims{
+		testOwnerClaim: owner,
+	}).SignedString(jwt.UnsafeAllowNoneSignatureType)
+	require.NoError(t, err)
+	return pkgGrpc.CtxWithIncomingToken(context.Background(), token)
+}
+
+type testCSRConfig struct {
+	priv       *ecdsa.PrivateKey
+	commonName string
+	dnsNames   []string
+	ips        []net.IP
+}
+
+func newTestCSR(t *testing.T, cfg testCSRConfig) []byte {
+	priv := cfg.priv
+	if priv == nil {
+		var err error
+		priv, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(t, err)
+	}
+	der, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{
+		Subject:     pkix.Name{CommonName: cfg.commonName},
+		DNSNames:    cfg.dnsNames,
+		IPAddresses: cfg.ips,
+	}, priv)
+	require.NoError(t, err)
+	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})
+}
+
+type signFunc func(ca *CertificateAuthorityServer, ctx context.Context, req *pb.SignCertificateRequest) (*pb.SignCertificateResponse, error)
+
+var testSignFuncs = map[string]signFunc{
+	"SignCertificate": func(ca *CertificateAuthorityServer, ctx context.Context, req *pb.SignCertificateRequest) (*pb.SignCertificateResponse, error) {
+		return ca.SignCertificate(ctx, req)
+	},
+	"SignIdentityCertificate": func(ca *CertificateAuthorityServer, ctx context.Context, req *pb.SignCertificateRequest) (*pb.SignCertificateResponse, error) {
+		return ca.SignIdentityCertificate(ctx, req)
+	},
+}
+
+func TestSignCommonNameOwnership(t *testing.T) {
+	const victim = "victim-user"
+	const attacker = "attacker-user"
+	victimUUID := events.OwnerToUUID(victim)
+	attackerUUID := events.OwnerToUUID(attacker)
+	victimDeviceID := uuid.NewString()
+	freeDeviceID := uuid.NewString()
+	expiredDeviceID := uuid.NewString()
+
+	type step struct {
+		owner      string
+		commonName string
+		wantErr    bool
+	}
+	tests := []struct {
+		name  string
+		setup []step
+		steps []step
+	}{
+		{
+			name: "own owner UUID",
+			steps: []step{
+				{owner: attacker, commonName: "uuid:" + attackerUUID},
+				{owner: attacker, commonName: ""},
+			},
+		},
+		{
+			name: "owner UUID of another owner which has signing records",
+			setup: []step{
+				{owner: victim, commonName: ""},
+			},
+			steps: []step{
+				{owner: attacker, commonName: "uuid:" + victimUUID, wantErr: true},
+				{owner: attacker, commonName: "prefix uuid:" + victimUUID, wantErr: true},
+				{owner: victim, commonName: "uuid:" + victimUUID},
+			},
+		},
+		{
+			name: "owner UUID of another owner with a device signing record only",
+			setup: []step{
+				{owner: victim, commonName: "uuid:" + victimDeviceID},
+			},
+			steps: []step{
+				{owner: attacker, commonName: "uuid:" + victimUUID, wantErr: true},
+			},
+		},
+		{
+			name: "device ID held by another owner",
+			setup: []step{
+				{owner: victim, commonName: "uuid:" + victimDeviceID},
+			},
+			steps: []step{
+				{owner: attacker, commonName: "uuid:" + victimDeviceID, wantErr: true},
+				{owner: victim, commonName: "uuid:" + victimDeviceID},
+			},
+		},
+		{
+			name: "device ID not used by another owner",
+			steps: []step{
+				{owner: attacker, commonName: "uuid:" + freeDeviceID},
+				{owner: attacker, commonName: "uuid:" + freeDeviceID},
+			},
+		},
+		{
+			name: "owner UUID of the caller held by another owner",
+			setup: []step{
+				// the record is created before the victim used the certificate authority
+				{owner: attacker, commonName: "uuid:" + victimUUID},
+			},
+			steps: []step{
+				{owner: victim, commonName: "uuid:" + victimUUID},
+			},
+		},
+		{
+			name: "common name without uuid",
+			steps: []step{
+				{owner: attacker, commonName: "aa"},
+				{owner: victim, commonName: "aa"},
+			},
+		},
+		{
+			name: "expired device record of another owner",
+			setup: []step{
+				{owner: victim, commonName: "uuid:" + expiredDeviceID},
+			},
+			steps: []step{
+				{owner: attacker, commonName: "uuid:" + expiredDeviceID},
+			},
+		},
+	}
+
+	for _, tt := range tests {
+		for fnName, fn := range testSignFuncs {
+			t.Run(tt.name+"/"+fnName, func(t *testing.T) {
+				s := newMemStore()
+				ca := newTestCertificateAuthorityServer(t, s, uuid.NewString())
+				// each owner uses the same key for the same common name
+				keys := make(map[string]*ecdsa.PrivateKey)
+				getKey := func(owner, commonName string) *ecdsa.PrivateKey {
+					k, ok := keys[owner+"/"+commonName]
+					if !ok {
+						var err error
+						k, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+						require.NoError(t, err)
+						keys[owner+"/"+commonName] = k
+					}
+					return k
+				}
+				for _, st := range tt.setup {
+					_, err := fn(ca, ctxWithOwner(t, st.owner), &pb.SignCertificateRequest{
+						CertificateSigningRequest: newTestCSR(t, testCSRConfig{priv: getKey(st.owner, st.commonName), commonName: st.commonName}),
+					})
+					require.NoError(t, err)
+				}
+				// expire records of the expired device
+				for _, sr := range s.records {
+					if sr.GetDeviceId() == expiredDeviceID {
+						sr.GetCredential().ValidUntilDate = time.Now().Add(-time.Minute).UnixNano()
+					}
+				}
+				for _, st := range tt.steps {
+					_, err := fn(ca, ctxWithOwner(t, st.owner), &pb.SignCertificateRequest{
+						CertificateSigningRequest: newTestCSR(t, testCSRConfig{priv: getKey(st.owner, st.commonName), commonName: st.commonName}),
+					})
+					if st.wantErr {
+						require.Error(t, err)
+						continue
+					}
+					require.NoError(t, err)
+				}
+			})
+		}
+	}
+}
+
+func TestSignDropsSubjectAlternativeNames(t *testing.T) {
+	for fnName, fn := range testSignFuncs {
+		t.Run(fnName, func(t *testing.T) {
+			ca := newTestCertificateAuthorityServer(t, newMemStore(), uuid.NewString())
+			resp, err := fn(ca, ctxWithOwner(t, "owner"), &pb.SignCertificateRequest{
+				CertificateSigningRequest: newTestCSR(t, testCSRConfig{
+					commonName: "uuid:" + uuid.NewString(),
+					dnsNames:   []string{"coap-gateway.example.com"},
+					ips:        []net.IP{net.ParseIP("10.0.0.1")},
+				}),
+			})
+			require.NoError(t, err)
+			certs, err := pkgX509.ParseX509(resp.GetCertificate())
+			require.NoError(t, err)
+			require.NotEmpty(t, certs)
+			require.Empty(t, certs[0].DNSNames)
+			require.Empty(t, certs[0].IPAddresses)
+			require.False(t, certs[0].IsCA)
+		})
+	}
+}

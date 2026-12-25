@@ -142,7 +142,13 @@ func toSigningRecordsQueryFilter(owner string, queries *store.SigningRecordsQuer
 		or = append(or, q)
 	}
 	if len(queries.GetDeviceIdFilter()) > 0 {
-		q := toDeviceIDQueryFilter(owner, queries.GetDeviceIdFilter())
+		var q string
+		if owner == "" {
+			// records of all owners
+			q = fmt.Sprintf("%v IN %v", deviceIDKey, stringsToCQLSet(queries.GetDeviceIdFilter(), false))
+		} else {
+			q = toDeviceIDQueryFilter(owner, queries.GetDeviceIdFilter())
+		}
 		if allowFiltering {
 			q += " ALLOW FILTERING"
 		}
