@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"crypto/tls"
-	"errors"
 	"fmt"
 	"io"
 	netHttp "net/http"
@@ -124,8 +123,8 @@ func newEmitEventFunc(client *netHttp.Client, timeout time.Duration, policy *des
 	return func(ctx context.Context, eventType events.EventType, s store.Subscription, incrementSubscriptionSequenceNumber incrementSubscriptionSequenceNumberFunc, rep interface{}) (remove bool, err error) {
 		log.Debugf("emitEvent: %v: %+v\n rep:%v\n", eventType, s, rep)
 		if err = policy.CheckURL(s.URL); err != nil {
-			// the subscription can never be delivered, remove it
-			return true, fmt.Errorf("invalid events url: %w", err)
+			// the subscription is kept, so it works again once the destination is allowed by the configuration
+			return false, fmt.Errorf("invalid events url: %w", err)
 		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
@@ -142,8 +141,7 @@ func newEmitEventFunc(client *netHttp.Client, timeout time.Duration, policy *des
 
 		resp, err := client.Do(req)
 		if err != nil {
-			// a destination that is not allowed is removed, other errors are retried
-			return errors.Is(err, errDestinationNotAllowed), fmt.Errorf("cannot post: %w", err)
+			return false, fmt.Errorf("cannot post: %w", err)
 		}
 		defer func() {
 			if errC := resp.Body.Close(); errC != nil {

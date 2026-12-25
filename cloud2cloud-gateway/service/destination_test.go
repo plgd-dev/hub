@@ -168,10 +168,10 @@ func TestEmitEventDestinationPolicy(t *testing.T) {
 		require.NoError(t, policy.CheckURL(localhostURL(internal)))
 		remove, err := emitTestEvent(ctx, emit, localhostURL(internal)+"/any")
 		require.ErrorIs(t, err, errDestinationNotAllowed)
-		require.True(t, remove)
+		require.False(t, remove)
 		remove, err = emitTestEvent(ctx, emit, internal.URL+"/any")
 		require.Error(t, err)
-		require.True(t, remove)
+		require.False(t, remove)
 		require.Equal(t, int32(0), internalHits.Load())
 	})
 
@@ -180,7 +180,7 @@ func TestEmitEventDestinationPolicy(t *testing.T) {
 		emit := newEmitEventFunc(newEmitEventClient(nil, policy), time.Second, policy)
 		remove, err := emitTestEvent(ctx, emit, internal.URL+"/any")
 		require.Error(t, err)
-		require.True(t, remove)
+		require.False(t, remove)
 		require.Equal(t, int32(0), internalHits.Load())
 	})
 
