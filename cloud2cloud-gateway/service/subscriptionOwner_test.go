@@ -224,3 +224,32 @@ func TestSubscriptionOwnerCheck(t *testing.T) {
 		})
 	}
 }
+
+func TestUnsubscribeWhenCancelEventFails(t *testing.T) {
+	const (
+		ownerClaim = "https://plgd.dev/owner"
+		subID      = "10000000-0000-0000-0000-000000000001"
+	)
+	ownerToken := makeTestToken(t, jwt.MapClaims{ownerClaim: "owner", "sub": "1"})
+	emit := func(context.Context, events.EventType, store.Subscription, incrementSubscriptionSequenceNumberFunc, interface{}) (bool, error) {
+		return false, errors.New("events URL is not allowed")
+	}
+	st := &memStore{subs: make(map[string]store.Subscription)}
+	subMgr := NewSubscriptionManager(context.Background(), st, nil, time.Second, emit, ownerClaim)
+	require.NoError(t, subMgr.Store(context.Background(), store.Subscription{
+		ID: subID, Type: store.Type_Devices, AccessToken: ownerToken, Owner: "owner",
+		URL: "http://127.0.0.1/events", EventTypes: events.EventTypes{events.EventType_DevicesOnline},
+	}))
+	rh := NewRequestHandler(nil, nil, subMgr, emit, &destinationPolicy{}, hmacValidator{}, ownerClaim)
+	allowAll := func(ctx context.Context, _, _ string) (context.Context, error) { return ctx, nil }
+	router := NewHTTP(rh, allowAll, log.Get())
+
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodDelete, "/api/v1/devices/subscriptions/"+subID, nil)
+	req.Header.Set("Authorization", "bearer "+ownerToken)
+	rec := httptest.NewRecorder()
+	router.ServeHTTP(rec, req)
+	require.Equal(t, http.StatusAccepted, rec.Code, rec.Body.String())
+	require.False(t, st.has(subID))
+	_, ok := subMgr.Load(subID)
+	require.False(t, ok)
+}

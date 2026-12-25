@@ -19,10 +19,10 @@ func (rh *RequestHandler) unsubscribe(w http.ResponseWriter, r *http.Request, ty
 		return http.StatusBadRequest, err
 	}
 
-	err = cancelSubscription(r.Context(), rh.emitEvent, sub)
-	if err != nil {
-		log.Errorf("cannot emit event: %w", err)
-		return http.StatusBadRequest, fmt.Errorf("cannot write response: %w", err)
+	// The subscription is already removed, so a failed cancel event (e.g. an unreachable or refused events URL)
+	// does not fail the request.
+	if err = cancelSubscription(r.Context(), rh.emitEvent, sub); err != nil {
+		log.Errorf("cannot emit subscription canceled event for subscription %v: %w", sub.ID, err)
 	}
 
 	w.WriteHeader(http.StatusAccepted)
