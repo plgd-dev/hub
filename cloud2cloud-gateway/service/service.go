@@ -38,104 +38,67 @@ type Server struct {
 	subMgrDoneWg     *sync.WaitGroup
 }
 
+// Path patterns of the authorization rules. They are matched against the path of the request only (see
+// newAuthInterceptor), so the query cannot change which rule applies.
+const (
+	authUUIDPattern    = `[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}`
+	authDevicesPattern = `^[\/]+api[\/]+v1[\/]+devices`
+	authDevicePattern  = authDevicesPattern + `[\/]+` + authUUIDPattern
+)
+
+var (
+	readScope  = []*regexp.Regexp{regexp.MustCompile(`r:.*`)}
+	writeScope = []*regexp.Regexp{regexp.MustCompile(`w:.*`)}
+)
+
+func authRule(pattern string, scopes []*regexp.Regexp) pkgHttpJwt.AuthArgs {
+	return pkgHttpJwt.AuthArgs{
+		URI:    regexp.MustCompile(pattern),
+		Scopes: scopes,
+	}
+}
+
 // https://openconnectivity.org/draftspecs/Gaborone/OCF_Cloud_API_for_Cloud_Services.pdf
+//
+// The first matching rule of the method is applied, so the order matters.
 var authRules = map[string][]pkgHttpJwt.AuthArgs{
 	http.MethodGet: {
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]*$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`r:.*`),
-			},
-		},
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]*\?` + ContentQuery + `=` + ContentQueryBaseValue + `$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`r:.*`),
-			},
-		},
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]*\?` + ContentQuery + `=` + ContentQueryAllValue + `$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`r:.*`),
-			},
-		},
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]+subscriptions[\/]+[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}[\/]*$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`r:.*`),
-			},
-		},
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]+[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}[\/]*$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`r:.*`),
-			},
-		},
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]+[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}[\/]*\?` + ContentQuery + `=` + ContentQueryBaseValue + `$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`r:.*`),
-			},
-		},
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]+[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}[\/]*\?` + ContentQuery + `=` + ContentQueryAllValue + `$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`r:.*`),
-			},
-		},
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]+[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}[\/]+.*[\/]*$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`r:.*`),
-			},
-		},
+		// retrieve all devices
+		authRule(authDevicesPattern+`[\/]*$`, readScope),
+		// retrieve devices subscription
+		authRule(authDevicesPattern+`[\/]+subscriptions[\/]+`+authUUIDPattern+`[\/]*$`, readScope),
+		// retrieve device
+		authRule(authDevicePattern+`[\/]*$`, readScope),
+		// retrieve resource, device subscription and resource subscription
+		authRule(authDevicePattern+`[\/]+.*$`, readScope),
 	},
 	http.MethodPost: {
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]+subscriptions[\/]*$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`r:.*`),
-			},
-		},
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]+[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}[\/]+subscriptions[\/]*$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`r:.*`),
-			},
-		},
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]+[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}[\/]+.*[\/]+subscriptions[\/]*$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`r:.*`),
-			},
-		},
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]+[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}[\/]+.*[\/]*$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`w:.*`),
-			},
-		},
+		// subscribe to devices
+		authRule(authDevicesPattern+`[\/]+subscriptions[\/]*$`, readScope),
+		// subscribe to device
+		authRule(authDevicePattern+`[\/]+subscriptions[\/]*$`, readScope),
+		// subscribe to resource
+		authRule(authDevicePattern+`[\/]+.*[\/]+subscriptions[\/]*$`, readScope),
+		// update resource
+		authRule(authDevicePattern+`[\/]+.*$`, writeScope),
 	},
 	http.MethodDelete: {
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]+subscriptions[\/]+[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}[\/]*$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`r:.*`),
-			},
-		},
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]+[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}[\/]+subscriptions[\/]+[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}[\/]*$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`r:.*`),
-			},
-		},
-		{
-			URI: regexp.MustCompile(`[\/]+api[\/]+v1[\/]+devices[\/]+[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}[\/]+.*[\/]+subscriptions[\/]+[0-9a-fA-F]{8}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{4}\-[0-9a-fA-F]{12}[\/]*$`),
-			Scopes: []*regexp.Regexp{
-				regexp.MustCompile(`r:.*`),
-			},
-		},
+		// cancel devices subscription
+		authRule(authDevicesPattern+`[\/]+subscriptions[\/]+`+authUUIDPattern+`[\/]*$`, readScope),
+		// cancel device subscription
+		authRule(authDevicePattern+`[\/]+subscriptions[\/]+`+authUUIDPattern+`[\/]*$`, readScope),
+		// cancel resource subscription
+		authRule(authDevicePattern+`[\/]+.*[\/]+subscriptions[\/]+`+authUUIDPattern+`[\/]*$`, readScope),
 	},
+}
+
+// newAuthInterceptor creates the interceptor that validates the token and the scopes of a request. The rules are
+// matched against the path of the request URI, without the query, the same way the router resolves the handler.
+func newAuthInterceptor(validator pkgHttpJwt.Validator) pkgHttpJwt.Interceptor {
+	interceptor := pkgHttpJwt.NewInterceptorWithValidator(validator, authRules)
+	return func(ctx context.Context, method, requestURI string) (context.Context, error) {
+		return interceptor(ctx, method, requestPath(requestURI))
+	}
 }
 
 func newGrpcGatewayClient(config GrpcGatewayConfig, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) (pbGRPC.GrpcGatewayClient, func(), error) {
@@ -243,13 +206,13 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 		}
 	}
 
-	validator, err := validator.New(ctx, config.APIs.HTTP.Authorization, fileWatcher, logger, tracerProvider)
+	validator, err := validator.New(ctx, config.APIs.HTTP.Authorization.Config, fileWatcher, logger, tracerProvider)
 	if err != nil {
 		closeListener()
 		return nil, fmt.Errorf("cannot create validator: %w", err)
 	}
 	listener.AddCloseFunc(validator.Close)
-	auth := pkgHttpJwt.NewInterceptorWithValidator(validator, authRules)
+	auth := newAuthInterceptor(validator)
 
 	gwClient, closeGwClient, err := newGrpcGatewayClient(config.Clients.GrpcGateway, fileWatcher, logger, tracerProvider)
 	if err != nil {
@@ -272,7 +235,13 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 	}
 	listener.AddCloseFunc(closeRaClient)
 
-	emitEvent, closeEmitEventFn, err := createEmitEventFunc(config.Clients.Subscription.HTTP.TLS, config.Clients.Subscription.HTTP.EmitEventTimeout, fileWatcher, logger, tracerProvider)
+	destinationPolicy, err := newDestinationPolicy(config.Clients.Subscription.HTTP.Destination)
+	if err != nil {
+		closeListener()
+		return nil, fmt.Errorf("cannot create destination policy: %w", err)
+	}
+
+	emitEvent, closeEmitEventFn, err := createEmitEventFunc(config.Clients.Subscription.HTTP.TLS, config.Clients.Subscription.HTTP.EmitEventTimeout, destinationPolicy, fileWatcher, logger, tracerProvider)
 	if err != nil {
 		closeListener()
 		return nil, fmt.Errorf("cannot create emit event function: %w", err)
@@ -295,7 +264,7 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 		subMgr.Run()
 	}()
 
-	requestHandler := NewRequestHandler(gwClient, raClient, subMgr, emitEvent)
+	requestHandler := NewRequestHandler(gwClient, raClient, subMgr, emitEvent, destinationPolicy, config.APIs.HTTP.Authorization.OwnerClaim)
 
 	httpServer := http.Server{
 		Handler:           pkgHttp.OpenTelemetryNewHandler(NewHTTP(requestHandler, auth, logger), serviceName, tracerProvider),

@@ -38,10 +38,12 @@ type ListDevicesOfUserFunc func(ctx context.Context, correlationID, userID, acce
 
 // RequestHandler for handling incoming request
 type RequestHandler struct {
-	gwClient  pbGRPC.GrpcGatewayClient
-	raClient  *raClient.Client
-	subMgr    *SubscriptionManager
-	emitEvent emitEventFunc
+	gwClient          pbGRPC.GrpcGatewayClient
+	raClient          *raClient.Client
+	subMgr            *SubscriptionManager
+	emitEvent         emitEventFunc
+	destinationPolicy *destinationPolicy
+	ownerClaim        string
 }
 
 func logAndWriteErrorResponse(err error, statusCode int, w http.ResponseWriter) {
@@ -60,12 +62,16 @@ func NewRequestHandler(
 	raClient *raClient.Client,
 	subMgr *SubscriptionManager,
 	emitEvent emitEventFunc,
+	destinationPolicy *destinationPolicy,
+	ownerClaim string,
 ) *RequestHandler {
 	return &RequestHandler{
-		gwClient:  gwClient,
-		raClient:  raClient,
-		subMgr:    subMgr,
-		emitEvent: emitEvent,
+		gwClient:          gwClient,
+		raClient:          raClient,
+		subMgr:            subMgr,
+		emitEvent:         emitEvent,
+		destinationPolicy: destinationPolicy,
+		ownerClaim:        ownerClaim,
 	}
 }
 
@@ -130,8 +136,24 @@ func makeHref(path []string) string {
 	return "/" + strings.Join(path, "/")
 }
 
+// requestPath returns the path of a request URI without the query. A request URI in the absolute form
+// (scheme://host/path) is reduced to its path.
+func requestPath(requestURI string) string {
+	p, _, _ := strings.Cut(requestURI, "?")
+	if strings.HasPrefix(p, "/") {
+		return p
+	}
+	if _, rest, ok := strings.Cut(p, "://"); ok {
+		if i := strings.IndexByte(rest, '/'); i >= 0 {
+			return rest[i:]
+		}
+		return "/"
+	}
+	return p
+}
+
 func splitDevicePath(requestURI string) []string {
-	p := pkgHttpUri.CanonicalHref(requestURI)
+	p := pkgHttpUri.CanonicalHref(requestPath(requestURI))
 	p = strings.TrimPrefix(p, uri.Devices) // remove core prefix
 	p = strings.TrimLeft(p, "/")
 	return strings.Split(p, "/")

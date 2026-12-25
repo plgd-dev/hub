@@ -3,7 +3,6 @@ package service
 import (
 	"fmt"
 	"net/http"
-	"net/url"
 	"strings"
 
 	"github.com/google/uuid"
@@ -23,13 +22,16 @@ func (rh *RequestHandler) makeSubscription(r *http.Request, typ store.Type, vali
 		return res, http.StatusBadRequest, fmt.Errorf("cannot decode request body: %w", err)
 	}
 
-	_, err = url.Parse(req.EventsURL)
+	err = rh.destinationPolicy.CheckURL(req.EventsURL)
 	if err != nil {
 		return res, http.StatusBadRequest, fmt.Errorf("invalid eventsurl(%w)", err)
 	}
 
 	token, err := pkgHttp.GetToken(r.Header.Get("Authorization"))
 	if err != nil {
+		return res, http.StatusUnauthorized, fmt.Errorf("invalid accessToken(%w)", err)
+	}
+	if _, err = ownerFromToken(rh.ownerClaim, token); err != nil {
 		return res, http.StatusUnauthorized, fmt.Errorf("invalid accessToken(%w)", err)
 	}
 

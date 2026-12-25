@@ -4,16 +4,17 @@ import (
 	"fmt"
 	"net/http"
 
-	"github.com/gorilla/mux"
+	"github.com/plgd-dev/hub/v2/cloud2cloud-gateway/store"
 	"github.com/plgd-dev/hub/v2/pkg/log"
 )
 
-func (rh *RequestHandler) unsubscribe(w http.ResponseWriter, r *http.Request) (int, error) {
-	routeVars := mux.Vars(r)
-	subscriptionID := routeVars[subscriptionIDKey]
-	href := routeVars[hrefKey]
+func (rh *RequestHandler) unsubscribe(w http.ResponseWriter, r *http.Request, typ store.Type) (int, error) {
+	loaded, code, err := rh.loadSubscription(r, typ)
+	if err != nil {
+		return code, err
+	}
 
-	sub, err := rh.subMgr.PullOut(r.Context(), subscriptionID, href)
+	sub, err := rh.subMgr.PullOut(r.Context(), loaded.ID, loaded.Href)
 	if err != nil {
 		return http.StatusBadRequest, err
 	}
@@ -29,7 +30,7 @@ func (rh *RequestHandler) unsubscribe(w http.ResponseWriter, r *http.Request) (i
 }
 
 func (rh *RequestHandler) UnsubscribeFromDevice(w http.ResponseWriter, r *http.Request) {
-	statusCode, err := rh.unsubscribe(w, r)
+	statusCode, err := rh.unsubscribe(w, r, store.Type_Device)
 	if err != nil {
 		logAndWriteErrorResponse(fmt.Errorf("cannot unsubscribe from device: %w", err), statusCode, w)
 	}

@@ -21,6 +21,8 @@ apis:
       crl:
         enabled: false
     authorization:
+      # claim of the JWT token that identifies the owner; only the owner can retrieve or cancel a subscription
+      ownerClaim: "sub"
       audience: ""
       endpoints:
         - authority: ""
@@ -113,6 +115,14 @@ clients:
         useSystemCAPool: false
         crl:
           enabled: false
+      # restrictions of the events URL supplied by a subscriber
+      destination:
+        # allow events URLs with the http scheme, by default only https is allowed
+        allowHTTP: false
+        # events are not delivered to loopback, private, link-local, multicast, unspecified and other
+        # non-public addresses (checked after DNS resolution); networks listed here (CIDR or IP address)
+        # are allowed anyway, e.g. ["10.0.0.0/8"] for linked clouds in a private network
+        allowedNetworks: []
   openTelemetryCollector:
     grpc:
       enabled: false

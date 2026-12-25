@@ -116,14 +116,18 @@ func cancelSubscription(ctx context.Context, emitEvent emitEventFunc, sub store.
 }
 
 func (s *SubscriptionManager) PullOut(ctx context.Context, id, href string) (store.Subscription, error) {
-	subDataRaw, ok := s.subscriptions.PullOut(id)
+	subDataRaw, ok := s.subscriptions.Load(id)
+	if !ok {
+		return store.Subscription{}, errors.New("not found")
+	}
+	if href != "" && subDataRaw.(*SubscriptionData).Data().Href != href {
+		return store.Subscription{}, fmt.Errorf("invalid resource(%v) for subscription", href)
+	}
+	subDataRaw, ok = s.subscriptions.PullOut(id)
 	if !ok {
 		return store.Subscription{}, errors.New("not found")
 	}
 	subData := subDataRaw.(*SubscriptionData)
-	if href != "" && subData.data.Href != href {
-		return store.Subscription{}, fmt.Errorf("invalid resource(%v) for subscription", href)
-	}
 	sub, err := s.store.PopSubscription(ctx, id)
 	if err != nil {
 		return store.Subscription{}, err

@@ -1007,6 +1007,7 @@ cat /configs/cloud2cloud-gateway.yaml |
   yq e "\
   .log.level = \"${LOG_LEVEL}\" |
   .apis.http.address = \"${CLOUD2CLOUD_GATEWAY_ADDRESS}\" |
+  .apis.http.authorization.ownerClaim = \"${OWNER_CLAIM}\" |
   .apis.http.authorization.audience = \"${SERVICE_OAUTH_AUDIENCE}\" |
   .apis.http.authorization.endpoints[0].http.tls.useSystemCAPool = true |
   .apis.http.authorization.endpoints[0].authority = \"https://${OAUTH_ENDPOINT}\" |

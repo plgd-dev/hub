@@ -2,6 +2,7 @@ package service
 
 import (
 	"fmt"
+	"net/netip"
 	"time"
 
 	"github.com/plgd-dev/hub/v2/pkg/config"
@@ -52,10 +53,26 @@ func (c *APIsConfig) Validate() error {
 	return nil
 }
 
+// DefaultOwnerClaim is used when apis.http.authorization.ownerClaim is not set.
+const DefaultOwnerClaim = "sub"
+
+type AuthorizationConfig struct {
+	// OwnerClaim is the claim of the JWT token that identifies the owner of a subscription.
+	OwnerClaim       string `yaml:"ownerClaim" json:"ownerClaim"`
+	validator.Config `yaml:",inline" json:",inline"`
+}
+
+func (c *AuthorizationConfig) Validate() error {
+	if c.OwnerClaim == "" {
+		c.OwnerClaim = DefaultOwnerClaim
+	}
+	return c.Config.Validate()
+}
+
 type HTTPConfig struct {
-	Connection    listener.Config  `yaml:",inline" json:",inline"`
-	Authorization validator.Config `yaml:"authorization" json:"authorization"`
-	Server        server.Config    `yaml:",inline" json:",inline"`
+	Connection    listener.Config     `yaml:",inline" json:",inline"`
+	Authorization AuthorizationConfig `yaml:"authorization" json:"authorization"`
+	Server        server.Config       `yaml:",inline" json:",inline"`
 }
 
 func (c *HTTPConfig) Validate() error {
@@ -155,9 +172,41 @@ func (c *SubscriptionConfig) Validate() error {
 }
 
 type HTTPSubscriptionConfig struct {
-	ReconnectInterval time.Duration   `yaml:"reconnectInterval" json:"reconnectInterval"`
-	EmitEventTimeout  time.Duration   `yaml:"emitEventTimeout" json:"emitEventTimeout"`
-	TLS               cmClient.Config `yaml:"tls" json:"tls"`
+	ReconnectInterval time.Duration     `yaml:"reconnectInterval" json:"reconnectInterval"`
+	EmitEventTimeout  time.Duration     `yaml:"emitEventTimeout" json:"emitEventTimeout"`
+	TLS               cmClient.Config   `yaml:"tls" json:"tls"`
+	Destination       DestinationConfig `yaml:"destination" json:"destination"`
+}
+
+// DestinationConfig restricts the events URLs that subscribers can supply.
+type DestinationConfig struct {
+	// AllowHTTP allows events URLs with the http scheme. By default only https is allowed.
+	AllowHTTP bool `yaml:"allowHTTP" json:"allowHttp"`
+	// AllowedNetworks lists networks (CIDR or single IP address) to which events are delivered even when
+	// they are loopback, private, link-local or otherwise non-public addresses, which are rejected by default.
+	AllowedNetworks []string `yaml:"allowedNetworks" json:"allowedNetworks"`
+}
+
+func (c *DestinationConfig) parseAllowedNetworks() ([]netip.Prefix, error) {
+	prefixes := make([]netip.Prefix, 0, len(c.AllowedNetworks))
+	for i, n := range c.AllowedNetworks {
+		if p, err := netip.ParsePrefix(n); err == nil {
+			prefixes = append(prefixes, p.Masked())
+			continue
+		}
+		ip, err := netip.ParseAddr(n)
+		if err != nil {
+			return nil, fmt.Errorf("allowedNetworks[%v]('%v')", i, n)
+		}
+		ip = ip.Unmap().WithZone("")
+		prefixes = append(prefixes, netip.PrefixFrom(ip, ip.BitLen()))
+	}
+	return prefixes, nil
+}
+
+func (c *DestinationConfig) Validate() error {
+	_, err := c.parseAllowedNetworks()
+	return err
 }
 
 func (c *HTTPSubscriptionConfig) Validate() error {
@@ -169,6 +218,9 @@ func (c *HTTPSubscriptionConfig) Validate() error {
 	}
 	if err := c.TLS.Validate(); err != nil {
 		return fmt.Errorf("tls.%w", err)
+	}
+	if err := c.Destination.Validate(); err != nil {
+		return fmt.Errorf("destination.%w", err)
 	}
 	return nil
 }
