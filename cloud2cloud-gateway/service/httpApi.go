@@ -91,8 +91,8 @@ func getContentQueryValue(u *url.URL) string {
 	case ContentQueryBaseValue:
 		return ContentQueryBaseValue
 	}
-
-	return ContentQueryDefault
+	// an unsupported value is rejected by the handlers
+	return c[0]
 }
 
 const applicationMimeType = "application"
