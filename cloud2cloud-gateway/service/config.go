@@ -62,6 +62,13 @@ type AuthorizationConfig struct {
 	validator.Config `yaml:",inline" json:",inline"`
 }
 
+func ownerClaimOrDefault(ownerClaim string) string {
+	if ownerClaim == "" {
+		return DefaultOwnerClaim
+	}
+	return ownerClaim
+}
+
 func (c *AuthorizationConfig) Validate() error {
 	if c.OwnerClaim == "" {
 		c.OwnerClaim = DefaultOwnerClaim

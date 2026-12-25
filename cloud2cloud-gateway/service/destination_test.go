@@ -75,6 +75,9 @@ func TestDestinationPolicyCheckAddr(t *testing.T) {
 		{name: "nat64 public", policy: defaultPolicy, addr: "64:ff9b::808:808"},
 		{name: "6to4 loopback", policy: defaultPolicy, addr: "2002:7f00:1::1", wantErr: true},
 		{name: "teredo", policy: defaultPolicy, addr: "2001:0:4136:e378:8000:63bf:3fff:fdd2", wantErr: true},
+		{name: "site-local", policy: defaultPolicy, addr: "fec0::1", wantErr: true},
+		{name: "local-use nat64", policy: defaultPolicy, addr: "64:ff9b:1::a00:1", wantErr: true},
+		{name: "ipv4-translated", policy: defaultPolicy, addr: "::ffff:0:a00:1", wantErr: true},
 		{name: "allowed network", policy: allowPolicy, addr: "10.1.2.3"},
 		{name: "outside allowed network", policy: allowPolicy, addr: "10.2.0.1", wantErr: true},
 		{name: "allowed single ip", policy: allowPolicy, addr: "127.0.0.1"},
@@ -163,18 +166,21 @@ func TestEmitEventDestinationPolicy(t *testing.T) {
 		emit := newEmitEventFunc(newEmitEventClient(nil, policy), time.Second, policy)
 		// the host name passes the URL check, the resolved address is rejected when dialing
 		require.NoError(t, policy.CheckURL(localhostURL(internal)))
-		_, err := emitTestEvent(ctx, emit, localhostURL(internal)+"/any")
+		remove, err := emitTestEvent(ctx, emit, localhostURL(internal)+"/any")
 		require.ErrorIs(t, err, errDestinationNotAllowed)
-		_, err = emitTestEvent(ctx, emit, internal.URL+"/any")
+		require.True(t, remove)
+		remove, err = emitTestEvent(ctx, emit, internal.URL+"/any")
 		require.Error(t, err)
+		require.True(t, remove)
 		require.Equal(t, int32(0), internalHits.Load())
 	})
 
 	t.Run("http is rejected by default", func(t *testing.T) {
 		policy := mustDestinationPolicy(t, DestinationConfig{AllowedNetworks: []string{"127.0.0.0/8", "::1/128"}})
 		emit := newEmitEventFunc(newEmitEventClient(nil, policy), time.Second, policy)
-		_, err := emitTestEvent(ctx, emit, internal.URL+"/any")
+		remove, err := emitTestEvent(ctx, emit, internal.URL+"/any")
 		require.Error(t, err)
+		require.True(t, remove)
 		require.Equal(t, int32(0), internalHits.Load())
 	})
 

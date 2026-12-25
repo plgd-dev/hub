@@ -34,6 +34,9 @@ var deniedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("::/96"),           // IPv4-compatible IPv6 (deprecated)
 	netip.MustParsePrefix("100::/64"),        // discard-only
 	netip.MustParsePrefix("2001::/32"),       // Teredo tunneling
+	netip.MustParsePrefix("fec0::/10"),       // site-local (deprecated)
+	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use IPv4/IPv6 translation
+	netip.MustParsePrefix("::ffff:0:0:0/96"), // IPv4-translated
 	netip.MustParsePrefix("2001:db8::/32"),   // documentation
 }
 

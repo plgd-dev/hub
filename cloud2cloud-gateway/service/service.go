@@ -264,7 +264,7 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 		subMgr.Run()
 	}()
 
-	requestHandler := NewRequestHandler(gwClient, raClient, subMgr, emitEvent, destinationPolicy, config.APIs.HTTP.Authorization.OwnerClaim)
+	requestHandler := NewRequestHandler(gwClient, raClient, subMgr, emitEvent, destinationPolicy, ownerClaimOrDefault(config.APIs.HTTP.Authorization.OwnerClaim))
 
 	httpServer := http.Server{
 		Handler:           pkgHttp.OpenTelemetryNewHandler(NewHTTP(requestHandler, auth, logger), serviceName, tracerProvider),

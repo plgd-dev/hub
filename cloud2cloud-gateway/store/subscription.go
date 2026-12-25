@@ -1,6 +1,8 @@
 package store
 
 import (
+	"fmt"
+
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/events"
 )
 
@@ -25,4 +27,15 @@ type Subscription struct {
 	SigningSecret  string
 	Initialized    bool // need to send initialize events
 	AccessToken    string
+}
+
+// String returns the subscription without the access token and the signing secret, so it can be logged.
+func (s Subscription) String() string {
+	return fmt.Sprintf("{ID:%v URL:%v CorrelationID:%v Type:%v Accept:%v EventTypes:%v DeviceID:%v Href:%v SequenceNumber:%v Initialized:%v}",
+		s.ID, s.URL, s.CorrelationID, s.Type, s.Accept, s.EventTypes, s.DeviceID, s.Href, s.SequenceNumber, s.Initialized)
+}
+
+// GoString returns the same as String, so %#v does not print the secrets either.
+func (s Subscription) GoString() string {
+	return s.String()
 }
