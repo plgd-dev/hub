@@ -326,7 +326,10 @@ func TestValidateCommonNameUUID(t *testing.T) {
 		{name: "uppercase prefix", commonName: "UUID:" + deviceID, wantErr: true},
 		{name: "without hyphens", commonName: "uuid:" + strings.ReplaceAll(deviceID, "-", ""), wantErr: true},
 		{name: "braces", commonName: "uuid:{" + deviceID + "}", wantErr: true},
-		{name: "urn form", commonName: "uuid:urn:uuid:" + deviceID},
+		{name: "urn form", commonName: "uuid:urn:uuid:" + deviceID, wantErr: true},
+		{name: "uuid after a prefix", commonName: "prefix uuid:" + deviceID, wantErr: true},
+		{name: "uuid with a suffix", commonName: "uuid:" + deviceID + " suffix", wantErr: true},
+		{name: "owner UUID without prefix", commonName: deviceID},
 		{name: "hub id", commonName: "uuid:" + hubID, wantErr: true},
 		{name: "hub id configured in uppercase", commonName: "uuid:" + hubID, wantErr: true},
 	}

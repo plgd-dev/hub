@@ -5,7 +5,6 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
-	"regexp"
 	"strings"
 	"time"
 
@@ -42,18 +41,22 @@ func commonNameUUID(commonName string) (uuid.UUID, bool) {
 	return id, true
 }
 
-// validateCommonNameUUID requires a common name that consumers read as a UUID to be in the canonical form
-// uuid:<lowercase UUID with hyphens>, so the ownership checks see the same identity as the consumers.
+// validateCommonNameUUID requires a common name that consumers can read as a UUID to be exactly
+// uuid:<lowercase UUID with hyphens>, so the hub ID and ownership checks see the same identity as the consumers.
+// Consumers differ: plgd-dev/device reads uuid:<UUID> case-insensitively in any form accepted by uuid.Parse,
+// iotivity-lite reads the 36 characters after the first "uuid:" anywhere in the common name.
 func validateCommonNameUUID(commonName, hubID string) error {
-	id, ok := commonNameUUID(commonName)
-	if !ok {
+	if id, ok := commonNameUUID(commonName); ok {
+		if commonName != "uuid:"+id.String() {
+			return fmt.Errorf("common name %v is not in the canonical form uuid:%v", commonName, id.String())
+		}
+		if strings.EqualFold(id.String(), hubID) {
+			return fmt.Errorf("common name contains same value as hub id(%v)", hubID)
+		}
 		return nil
 	}
-	if commonName != "uuid:"+id.String() {
-		return fmt.Errorf("common name %v is not in the canonical form uuid:%v", commonName, id.String())
-	}
-	if strings.EqualFold(id.String(), hubID) {
-		return fmt.Errorf("common name contains same value as hub id(%v)", hubID)
+	if strings.Contains(strings.ToLower(commonName), "uuid:") {
+		return fmt.Errorf("common name %v must be in the form uuid:<lowercase UUID with hyphens>", commonName)
 	}
 	return nil
 }
@@ -68,11 +71,10 @@ func toSigningRecord(owner, issuerID string, template *x509.Certificate) (*pb.Si
 	id := uuid.NewSHA1(uuid.NameSpaceX500, append([]byte(template.Subject.CommonName), publicKeyRaw...)).String()
 	now := time.Now().UnixNano()
 
-	m := regexp.MustCompile("uuid:[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
-	deviceIDCommonName := m.FindString(template.Subject.CommonName)
+	// the device ID is taken only from a canonical uuid:<UUID> common name, the form consumers read as a UUID
 	deviceID := ""
-	if deviceIDCommonName != "" {
-		deviceID = deviceIDCommonName[5:]
+	if id, ok := commonNameUUID(template.Subject.CommonName); ok && template.Subject.CommonName == "uuid:"+id.String() {
+		deviceID = id.String()
 	}
 
 	return &pb.SigningRecord{
