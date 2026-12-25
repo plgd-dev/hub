@@ -49,7 +49,7 @@ func (d *DeviceProvisionServiceServer) UpdateEnrollmentGroup(ctx context.Context
 		PreSharedKey:         req.GetEnrollmentGroup().GetPreSharedKey(),
 		Name:                 req.GetEnrollmentGroup().GetName(),
 	}
-	if err = d.validateUpdateFileReferences(g.GetId(), g.FileReferences()); err != nil {
+	if err = pb.ValidateNoFileReferences(g.FileReferences()); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, errEnrollmentGroupFmt, req.GetId(), err)
 	}
 	x509Attestation := g.GetAttestationMechanism().GetX509()
