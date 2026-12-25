@@ -74,6 +74,7 @@ func TestDestinationPolicyCheckAddr(t *testing.T) {
 		{name: "nat64 private", policy: defaultPolicy, addr: "64:ff9b::a00:1", wantErr: true},
 		{name: "nat64 public", policy: defaultPolicy, addr: "64:ff9b::808:808"},
 		{name: "6to4 loopback", policy: defaultPolicy, addr: "2002:7f00:1::1", wantErr: true},
+		{name: "teredo", policy: defaultPolicy, addr: "2001:0:4136:e378:8000:63bf:3fff:fdd2", wantErr: true},
 		{name: "allowed network", policy: allowPolicy, addr: "10.1.2.3"},
 		{name: "outside allowed network", policy: allowPolicy, addr: "10.2.0.1", wantErr: true},
 		{name: "allowed single ip", policy: allowPolicy, addr: "127.0.0.1"},
