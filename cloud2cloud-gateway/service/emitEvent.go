@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"io"
 	netHttp "net/http"
@@ -89,7 +90,25 @@ func makeEmitEventRequest(ctx context.Context, eventType events.EventType, s sto
 	return req, nil
 }
 
-func createEmitEventFunc(cfg cmClient.Config, timeout time.Duration, fileWatcher *fsnotify.Watcher, logger log.Logger, tp trace.TracerProvider) (emitEventFunc, func(), error) {
+// maxErrorBodySize limits how much of an error response of an events URL is read.
+const maxErrorBodySize = 1024
+
+// newEmitEventClient creates the HTTP client used to deliver events. Connections are made only to addresses
+// allowed by the policy, redirects are not followed and no proxy is used, so the policy cannot be bypassed.
+func newEmitEventClient(tlsCfg *tls.Config, policy *destinationPolicy) *netHttp.Client {
+	trans := netHttp.DefaultTransport.(*netHttp.Transport).Clone()
+	trans.Proxy = nil
+	trans.DialContext = policy.DialContext(30*time.Second, 30*time.Second)
+	trans.TLSClientConfig = tlsCfg
+	return &netHttp.Client{
+		Transport: trans,
+		CheckRedirect: func(*netHttp.Request, []*netHttp.Request) error {
+			return netHttp.ErrUseLastResponse
+		},
+	}
+}
+
+func createEmitEventFunc(cfg cmClient.Config, timeout time.Duration, policy *destinationPolicy, fileWatcher *fsnotify.Watcher, logger log.Logger, tp trace.TracerProvider) (emitEventFunc, func(), error) {
 	certManager, err := cmClient.New(cfg, fileWatcher, logger, tp)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot create cert manager: %w", err)
@@ -97,13 +116,16 @@ func createEmitEventFunc(cfg cmClient.Config, timeout time.Duration, fileWatcher
 	closeFunc := func() {
 		certManager.Close()
 	}
-	trans := netHttp.DefaultTransport.(*netHttp.Transport).Clone()
-	trans.TLSClientConfig = certManager.GetTLSConfig()
-	client := netHttp.Client{
-		Transport: trans,
-	}
-	emitFunc := func(ctx context.Context, eventType events.EventType, s store.Subscription, incrementSubscriptionSequenceNumber incrementSubscriptionSequenceNumberFunc, rep interface{}) (remove bool, err error) {
+	return newEmitEventFunc(newEmitEventClient(certManager.GetTLSConfig(), policy), timeout, policy), closeFunc, nil
+}
+
+func newEmitEventFunc(client *netHttp.Client, timeout time.Duration, policy *destinationPolicy) emitEventFunc {
+	return func(ctx context.Context, eventType events.EventType, s store.Subscription, incrementSubscriptionSequenceNumber incrementSubscriptionSequenceNumberFunc, rep interface{}) (remove bool, err error) {
 		log.Debugf("emitEvent: %v: %+v\n rep:%v\n", eventType, s, rep)
+		if err = policy.CheckURL(s.URL); err != nil {
+			// the subscription is kept, so it works again once the destination is allowed by the configuration
+			return false, fmt.Errorf("invalid events url: %w", err)
+		}
 		ctx, cancel := context.WithTimeout(ctx, timeout)
 		defer cancel()
 
@@ -117,7 +139,7 @@ func createEmitEventFunc(cfg cmClient.Config, timeout time.Duration, fileWatcher
 			return false, fmt.Errorf("cannot create request: %w", err)
 		}
 
-		resp, err := client.Do(req) //nolint:gosec // G704: the events URL is supplied by an authenticated subscriber and delivering to it is the purpose of a subscription
+		resp, err := client.Do(req)
 		if err != nil {
 			return false, fmt.Errorf("cannot post: %w", err)
 		}
@@ -127,11 +149,9 @@ func createEmitEventFunc(cfg cmClient.Config, timeout time.Duration, fileWatcher
 			}
 		}()
 		if resp.StatusCode != netHttp.StatusOK {
-			errBody, _ := io.ReadAll(resp.Body)
+			errBody, _ := io.ReadAll(io.LimitReader(resp.Body, maxErrorBodySize))
 			return resp.StatusCode == netHttp.StatusGone, fmt.Errorf("%v: unexpected statusCode %v: body: '%v'", s.URL, resp.StatusCode, string(errBody))
 		}
 		return eventType == events.EventType_SubscriptionCanceled, nil
 	}
-
-	return emitFunc, closeFunc, nil
 }

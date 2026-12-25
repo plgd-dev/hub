@@ -1007,6 +1007,7 @@ cat /configs/cloud2cloud-gateway.yaml |
   yq e "\
   .log.level = \"${LOG_LEVEL}\" |
   .apis.http.address = \"${CLOUD2CLOUD_GATEWAY_ADDRESS}\" |
+  .apis.http.authorization.ownerClaim = \"${OWNER_CLAIM}\" |
   .apis.http.authorization.audience = \"${SERVICE_OAUTH_AUDIENCE}\" |
   .apis.http.authorization.endpoints[0].http.tls.useSystemCAPool = true |
   .apis.http.authorization.endpoints[0].authority = \"https://${OAUTH_ENDPOINT}\" |
@@ -1022,9 +1023,17 @@ cat /configs/cloud2cloud-gateway.yaml |
   .clients.grpcGateway.grpc.address = \"${GRPC_GATEWAY_ADDRESS}\" |
   .clients.resourceAggregate.grpc.address = \"${RESOURCE_AGGREGATE_ADDRESS}\" |
   .clients.storage.mongoDB.uri = \"${MONGODB_URI}\" |
-  .clients.subscription.http.tls.useSystemCAPool = true
+  .clients.subscription.http.tls.useSystemCAPool = true |
+  .clients.subscription.http.destination.allowHTTP = ${CLOUD2CLOUD_GATEWAY_EVENTS_ALLOW_HTTP} |
+  .clients.subscription.http.destination.allowedNetworks = (strenv(CLOUD2CLOUD_GATEWAY_EVENTS_ALLOWED_NETWORKS) | split(\",\") | map(select(. != \"\")))
 " - > /data/cloud2cloud-gateway.yaml
 fi
+## options added by a newer version are set in an existing configuration, set values are kept
+yq -i e "\
+  (.apis.http.authorization.ownerClaim | select(. == null)) = strenv(OWNER_CLAIM) |
+  (.clients.subscription.http.destination.allowHTTP | select(. == null)) = (strenv(CLOUD2CLOUD_GATEWAY_EVENTS_ALLOW_HTTP) == \"true\") |
+  (.clients.subscription.http.destination.allowedNetworks | select(. == null)) = (strenv(CLOUD2CLOUD_GATEWAY_EVENTS_ALLOWED_NETWORKS) | split(\",\") | map(select(. != \"\")))
+" /data/cloud2cloud-gateway.yaml
 
 echo "starting cloud2cloud-gateway"
 cloud2cloud-gateway --config=/data/cloud2cloud-gateway.yaml >$LOGS_PATH/cloud2cloud-gateway.log 2>&1 &

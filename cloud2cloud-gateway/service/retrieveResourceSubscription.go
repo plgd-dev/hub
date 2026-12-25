@@ -1,30 +1,21 @@
 package service
 
 import (
-	"errors"
 	"fmt"
 	"net/http"
 
-	"github.com/gorilla/mux"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/events"
+	"github.com/plgd-dev/hub/v2/cloud2cloud-gateway/store"
 )
 
-func (rh *RequestHandler) retrieveSubscription(w http.ResponseWriter, r *http.Request) (int, error) {
-	routeVars := mux.Vars(r)
-	subscriptionID := routeVars[subscriptionIDKey]
-	href := routeVars[hrefKey]
-
-	sub, ok := rh.subMgr.Load(subscriptionID)
-	if !ok {
-		return http.StatusNotFound, errors.New("not found")
+func (rh *RequestHandler) retrieveSubscription(w http.ResponseWriter, r *http.Request, typ store.Type) (int, error) {
+	sub, code, err := rh.loadSubscription(r, typ)
+	if err != nil {
+		return code, err
 	}
 
-	if href != "" && sub.Href != href {
-		return http.StatusBadRequest, fmt.Errorf("invalid resource(%v) for subscription", href)
-	}
-
-	err := jsonResponseWriterEncoder(w, events.SubscriptionResponse{
-		SubscriptionID: subscriptionID,
+	err = jsonResponseWriterEncoder(w, events.SubscriptionResponse{
+		SubscriptionID: sub.ID,
 	}, http.StatusOK)
 	if err != nil {
 		return http.StatusBadRequest, fmt.Errorf("cannot write response: %w", err)
@@ -34,7 +25,7 @@ func (rh *RequestHandler) retrieveSubscription(w http.ResponseWriter, r *http.Re
 }
 
 func (rh *RequestHandler) RetrieveResourceSubscription(w http.ResponseWriter, r *http.Request) {
-	statusCode, err := rh.retrieveSubscription(w, r)
+	statusCode, err := rh.retrieveSubscription(w, r, store.Type_Resource)
 	if err != nil {
 		logAndWriteErrorResponse(fmt.Errorf("cannot retrieve resource subscription: %w", err), statusCode, w)
 	}

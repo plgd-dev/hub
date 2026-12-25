@@ -199,9 +199,9 @@ func TestRequestHandlerRetrieveDevice(t *testing.T) {
 				token:        token,
 				contentQuery: "invalid",
 			},
-			wantCode:        http.StatusUnauthorized,
+			wantCode:        http.StatusBadRequest,
 			wantContentType: textPlain,
-			want:            "inaccessible uri",
+			want:            "cannot retrieve device: invalid content query parameter",
 		},
 		{
 			name: "JSON: " + uri.Devices + "/" + deviceID,
