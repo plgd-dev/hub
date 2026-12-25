@@ -65,9 +65,12 @@ func whiteListPath(uri string) (string, bool) {
 	if p == "/" {
 		return p, true
 	}
-	// trailing slashes are removed by the router, but other non-canonical
-	// forms (dot segments, empty segments) are not accepted
-	trimmed := strings.TrimRight(p, "/")
+	// a single trailing slash is removed by the router, other non-canonical
+	// forms (duplicate slashes, dot segments, empty segments) are not accepted
+	if strings.HasSuffix(p, "//") {
+		return "", false
+	}
+	trimmed := strings.TrimSuffix(p, "/")
 	if trimmed == "" || path.Clean(trimmed) != trimmed {
 		return "", false
 	}

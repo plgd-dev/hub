@@ -50,6 +50,7 @@ func TestInterceptorWhiteList(t *testing.T) {
 		{name: "jwks", method: http.MethodGet, uri: "/svc/.well-known/jwks.json", public: true},
 		{name: "jwks with query", method: http.MethodGet, uri: "/svc/.well-known/jwks.json?a=b", public: true},
 		{name: "jwks trailing slash", method: http.MethodGet, uri: "/svc/.well-known/jwks.json/", public: true},
+		{name: "jwks duplicate trailing slashes", method: http.MethodGet, uri: "/svc/.well-known/jwks.json//"},
 		{name: "jwks absolute form", method: http.MethodGet, uri: "http://host/svc/.well-known/jwks.json", public: true},
 		{name: "jwks wrong method", method: http.MethodDelete, uri: "/svc/.well-known/jwks.json"},
 		{name: "token", method: http.MethodPost, uri: "/svc/api/v1/token", public: true},
