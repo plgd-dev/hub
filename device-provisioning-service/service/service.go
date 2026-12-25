@@ -17,6 +17,7 @@ import (
 	"github.com/plgd-dev/go-coap/v3/mux"
 	"github.com/plgd-dev/go-coap/v3/pkg/runner/periodic"
 	coapgwMessage "github.com/plgd-dev/hub/v2/coap-gateway/service/message"
+	grpcService "github.com/plgd-dev/hub/v2/device-provisioning-service/service/grpc"
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/service/http"
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/store/mongodb"
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/uri"
@@ -163,7 +164,7 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 
 	var httpService *http.Service
 	if config.APIs.HTTP.Enabled {
-		httpService, err = http.New(ctx, serviceName, config.APIs.HTTP.Config, fileWatcher, logger, tracerProvider, store)
+		httpService, err = http.New(ctx, serviceName, config.APIs.HTTP.Config, fileWatcher, logger, tracerProvider, store, grpcService.WithFileReferenceCheck(fileRefs.Check))
 		if err != nil {
 			closer.Execute()
 			return nil, fmt.Errorf("cannot create http service: %w", err)

@@ -26,7 +26,7 @@ type Service struct {
 }
 
 // New creates new HTTP service
-func New(ctx context.Context, serviceName string, config Config, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider, store store.Store) (*Service, error) {
+func New(ctx context.Context, serviceName string, config Config, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider, store store.Store, opts ...grpc.Option) (*Service, error) {
 	validator, err := validator.New(ctx, config.Authorization.Config, fileWatcher, logger, tracerProvider)
 	if err != nil {
 		return nil, fmt.Errorf("cannot create validator: %w", err)
@@ -39,7 +39,7 @@ func New(ctx context.Context, serviceName string, config Config, fileWatcher *fs
 	listener.AddCloseFunc(validator.Close)
 
 	ch := new(inprocgrpc.Channel)
-	pb.RegisterDeviceProvisionServiceServer(ch, grpc.NewDeviceProvisionServiceServer(store, config.Authorization.OwnerClaim))
+	pb.RegisterDeviceProvisionServiceServer(ch, grpc.NewDeviceProvisionServiceServer(store, config.Authorization.OwnerClaim, opts...))
 	grpcClient := pb.NewDeviceProvisionServiceClient(ch)
 
 	auth := pkgHttpJwt.NewInterceptorWithValidator(validator, pkgHttp.NewDefaultAuthorizationRules(APIV1))

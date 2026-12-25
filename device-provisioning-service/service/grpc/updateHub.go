@@ -48,7 +48,7 @@ func (d *DeviceProvisionServiceServer) UpdateHub(ctx context.Context, req *pb.Up
 		Name:                 req.GetHub().GetName(),
 		Owner:                owner,
 	}
-	if err = pb.ValidateNoFileReferences(h.FileReferences()); err != nil {
+	if err = d.validateUpdateFileReferences(h.GetId(), h.FileReferences()); err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "hub('%v'): %v", req.GetId(), err)
 	}
 	err = d.store.UpdateHub(ctx, owner, h)
