@@ -68,7 +68,7 @@ func (rh *RequestHandler) oAuthCallback(w http.ResponseWriter, r *http.Request) 
 	newData.linkedAccount.ID = id.String()
 	_, _, err = rh.store.LoadOrCreateLinkedAccount(r.Context(), newData.linkedAccount)
 	if err != nil {
-		return http.StatusBadRequest, fmt.Errorf("cannot store linked account %+v: %w", newData.linkedAccount, err)
+		return http.StatusBadRequest, fmt.Errorf("cannot store linked account %v: %w", newData.linkedAccount.ID, err)
 	}
 	if newData.linkedCloud.SupportedSubscriptionEvents.NeedPullDevices() {
 		return http.StatusOK, nil

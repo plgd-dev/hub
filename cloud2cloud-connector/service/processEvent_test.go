@@ -1,0 +1,95 @@
+package service
+
+import (
+	"bytes"
+	"context"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/events"
+	"github.com/stretchr/testify/require"
+)
+
+// failingReader fails the test when the body is read.
+type failingReader struct {
+	t *testing.T
+}
+
+func (r failingReader) Read([]byte) (int, error) {
+	r.t.Error("body must not be read")
+	return 0, io.EOF
+}
+
+func newTestEventRequest(subscriptionID, signature string, body io.Reader) *http.Request {
+	r := httptest.NewRequestWithContext(context.Background(), http.MethodPost, "/api/v1/events", body)
+	r.Header.Set(events.SubscriptionIDKey, subscriptionID)
+	r.Header.Set(events.EventTypeKey, string(events.EventType_DevicesRegistered))
+	r.Header.Set(events.ContentTypeKey, events.ContentType_JSON)
+	r.Header.Set(events.SequenceNumberKey, "1")
+	r.Header.Set(events.EventTimestampKey, strconv.FormatInt(time.Now().Unix(), 10))
+	r.Header.Set(events.EventSignatureKey, signature)
+	return r
+}
+
+func TestProcessEvent(t *testing.T) {
+	tests := []struct {
+		name           string
+		subscriptionID string
+		body           func(t *testing.T) io.Reader
+		maxBodySize    int64
+		wantCode       int
+	}{
+		{
+			name:           "invalid signature",
+			subscriptionID: "sub",
+			body:           func(*testing.T) io.Reader { return bytes.NewBufferString("[]") },
+			wantCode:       http.StatusBadRequest,
+		},
+		{
+			name:           "unknown subscription does not read body",
+			subscriptionID: "unknown",
+			body:           func(t *testing.T) io.Reader { return failingReader{t: t} },
+			wantCode:       http.StatusGone,
+		},
+		{
+			name:           "body too large",
+			subscriptionID: "sub",
+			body:           func(*testing.T) io.Reader { return bytes.NewReader(make([]byte, 1024)) },
+			maxBodySize:    16,
+			wantCode:       http.StatusRequestEntityTooLarge,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			rh := newTestRequestHandler(t)
+			if tt.maxBodySize > 0 {
+				rh.maxRequestBodySize = tt.maxBodySize
+			}
+			w := httptest.NewRecorder()
+			rh.ProcessEvent(w, newTestEventRequest(tt.subscriptionID, "bad", tt.body(t)))
+			require.Equal(t, tt.wantCode, w.Code)
+			requireNoSecrets(t, w.Body.String())
+		})
+	}
+}
+
+func TestVerifyEventSignature(t *testing.T) {
+	header := events.EventHeader{
+		ID:             "sub",
+		ContentType:    events.ContentType_JSON,
+		EventType:      events.EventType_DevicesRegistered,
+		SequenceNumber: 1,
+		EventTimestamp: time.Unix(1000, 0),
+	}
+	body := []byte("[]")
+	header.EventSignature = events.CalculateEventSignature(testSigningSecret, header.ContentType, header.EventType, header.ID, header.SequenceNumber, header.EventTimestamp, body)
+	require.True(t, verifyEventSignature(testSigningSecret, header, body))
+	require.False(t, verifyEventSignature("other", header, body))
+	require.False(t, verifyEventSignature(testSigningSecret, header, []byte("[{}]")))
+	header.EventSignature = ""
+	require.False(t, verifyEventSignature(testSigningSecret, header, body))
+}

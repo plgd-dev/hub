@@ -97,15 +97,30 @@ func Get(ctx context.Context, tracerProvider trace.TracerProvider, url string, l
 			log.Errorf("failed to close response body: %w", errC)
 		}
 	}()
-	buf, err := io.ReadAll(resp.Body)
+	buf, err := readLinkedCloudResponse(resp.Body)
 	if err != nil {
 		return err
 	}
 	err = json.Decode(buf, v)
 	if err != nil {
-		return fmt.Errorf("cannot decode body(%v): %w", string(buf), err)
+		return fmt.Errorf("cannot decode body: %w", err)
 	}
 	return nil
+}
+
+// maxLinkedCloudResponseBodySize limits the size of a response from a linked cloud.
+const maxLinkedCloudResponseBodySize = 64 * 1024 * 1024
+
+// readLinkedCloudResponse reads the whole body of a response from a linked cloud, but at most maxLinkedCloudResponseBodySize bytes.
+func readLinkedCloudResponse(r io.Reader) ([]byte, error) {
+	buf, err := io.ReadAll(io.LimitReader(r, maxLinkedCloudResponseBodySize+1))
+	if err != nil {
+		return nil, err
+	}
+	if len(buf) > maxLinkedCloudResponseBodySize {
+		return nil, fmt.Errorf("body exceeds the limit of %v bytes", maxLinkedCloudResponseBodySize)
+	}
+	return buf, nil
 }
 
 func publishDeviceResources(ctx context.Context, raClient raService.ResourceAggregateClient, deviceID string, linkedAccount store.LinkedAccount,
@@ -115,14 +130,18 @@ func publishDeviceResources(ctx context.Context, raClient raService.ResourceAggr
 	ctx = kitNetGrpc.CtxWithToken(ctx, linkedAccount.Data.Origin().AccessToken.String())
 	for _, link := range dev.Links {
 		link.DeviceID = deviceID
-		href := removeDeviceIDFromHref(link.Href)
+		href, err := removeDeviceIDFromHref(link.Href)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("cannot publish resource of device %v: %w", deviceID, err))
+			continue
+		}
 		link.Href = href
-		err := publishResource(ctx, raClient, link, &commands.CommandMetadata{
+		err = publishResource(ctx, raClient, link, &commands.CommandMetadata{
 			ConnectionId: linkedAccount.ID,
 			Sequence:     math.CastTo[uint64](time.Now().UnixNano()),
 		})
 		if err != nil {
-			errs = append(errs, fmt.Errorf("cannot publish resource %+v: %w", link, err))
+			errs = append(errs, fmt.Errorf("cannot publish resource %v%v: %w", deviceID, link.Href, err))
 			continue
 		}
 		if linkedCloud.SupportedSubscriptionEvents.NeedPullResources() {
@@ -208,11 +227,10 @@ func (p *pullDevicesHandler) pullDevices(ctx context.Context, linkedAccount stor
 
 	for _, dev := range devices {
 		deviceID := dev.Device.Device.ID
-		err := p.devicesSubscription.Add(ctx, deviceID, linkedAccount, linkedCloud)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("cannot add device %v to devicesSubscription: %w", deviceID, err))
+		if err = validateDeviceID(deviceID); err != nil {
+			errs = append(errs, err)
+			continue
 		}
-
 		ok := registeredDevices[deviceID]
 		if !ok {
 			_, err = p.isClient.AddDevice(ctx, &pbIS.AddDeviceRequest{
@@ -224,6 +242,11 @@ func (p *pullDevicesHandler) pullDevices(ctx context.Context, linkedAccount stor
 			}
 		}
 		delete(registeredDevices, deviceID)
+		// subscribe to pending commands only for devices owned by the user of the linked account
+		err = p.devicesSubscription.Add(ctx, deviceID, linkedAccount, linkedCloud)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("cannot add device %v to devicesSubscription: %w", deviceID, err))
+		}
 		_, err = p.raClient.UpdateDeviceMetadata(ctx, &commands.UpdateDeviceMetadataRequest{
 			DeviceId: deviceID,
 			Update: &commands.UpdateDeviceMetadataRequest_Connection{
@@ -286,14 +309,21 @@ type RetrieveDeviceContentAllResponse struct {
 	Links []Representation `json:"links"`
 }
 
-func removeDeviceIDFromHref(href string) string {
+// removeDeviceIDFromHref converts /{deviceID}/{href} to /{href}.
+func removeDeviceIDFromHref(href string) (string, error) {
 	hrefsp := strings.Split(href, "/")
-	href = "/" + strings.Join(hrefsp[2:], "/")
-	return href
+	if len(hrefsp) < 3 {
+		return "", fmt.Errorf("invalid href %q: expected /{deviceID}/{href}", href)
+	}
+	return "/" + strings.Join(hrefsp[2:], "/"), nil
 }
 
 func (p *pullDevicesHandler) notifyResourceChanged(ctx context.Context, linkedAccount store.LinkedAccount, deviceID string, link Representation) error {
-	link.Href = removeDeviceIDFromHref(link.Href)
+	href, err := removeDeviceIDFromHref(link.Href)
+	if err != nil {
+		return fmt.Errorf("cannot notifyResourceChanged of device %v: %w", deviceID, err)
+	}
+	link.Href = href
 	body, err := json.Encode(link.Representation)
 	if err != nil {
 		return err
@@ -313,7 +343,7 @@ func (p *pullDevicesHandler) notifyResourceChanged(ctx context.Context, linkedAc
 	})
 	log.Debugf("notifyResourceChanged %v%v: %v", deviceID, link.Href, string(body))
 	if err != nil {
-		return fmt.Errorf("cannot notifyResourceChanged %+v: %w", link, err)
+		return fmt.Errorf("cannot notifyResourceChanged %v%v: %w", deviceID, link.Href, err)
 	}
 	return nil
 }
@@ -391,13 +421,14 @@ func (p *pullDevicesHandler) pullLinkedAccountsDevices(ctx context.Context) {
 	data := p.s.DumpLinkedAccounts()
 	var wg sync.WaitGroup
 	for _, d := range data {
-		log.Debugf("pulling devices for %v", d.linkedAccount)
+		log.Debugf("pulling devices for linked account %v of linked cloud %v", d.linkedAccount.ID, d.linkedCloud.ID)
 		wg.Add(1)
 		go func(linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud) {
 			defer wg.Done()
+			defer recoverPanic("pull devices for linked account " + linkedAccount.ID)
 			err := p.pullDevicesFromAccount(ctx, linkedAccount, linkedCloud)
 			if err != nil {
-				log.Errorf("cannot pull devices for linked linkedAccount(%v): %w", linkedAccount, err)
+				log.Errorf("cannot pull devices for linked account %v of linked cloud %v: %w", linkedAccount.ID, linkedCloud.ID, err)
 			}
 		}(d.linkedAccount, d.linkedCloud)
 	}

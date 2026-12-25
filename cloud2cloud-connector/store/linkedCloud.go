@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/tls"
 	"crypto/x509"
+	"fmt"
 	"net/http"
 	"time"
 
@@ -70,6 +71,26 @@ type LinkedCloud struct {
 	OAuth                       oauth.Config `json:"oauth"`
 	SupportedSubscriptionEvents Events       `json:"supportedSubscriptionEvents"`
 	Endpoint                    Endpoint     `json:"endpoint"`
+	// OwnerID is the owner (value of the owner claim) of the user who created the linked cloud.
+	// It is set by the service and is never read from or written to the API.
+	OwnerID string `json:"-" bson:"ownerid,omitempty"`
+}
+
+// WithoutSecrets returns a copy of the linked cloud without the OAuth client secret.
+func (l LinkedCloud) WithoutSecrets() LinkedCloud {
+	l.OAuth.ClientSecret = ""
+	l.OAuth.ClientSecretFile = ""
+	return l
+}
+
+// String returns a description of the linked cloud without secrets, so the client secret is never written to logs.
+func (l LinkedCloud) String() string {
+	return fmt.Sprintf("LinkedCloud(ID: %v, Name: %v, URL: %v)", l.ID, l.Name, l.Endpoint.URL)
+}
+
+// GoString hides secrets also for the %#v verb.
+func (l LinkedCloud) GoString() string {
+	return l.String()
 }
 
 func (l LinkedCloud) GetHTTPClient(tracerProvider trace.TracerProvider) *http.Client {

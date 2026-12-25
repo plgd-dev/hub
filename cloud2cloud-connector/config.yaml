@@ -21,6 +21,8 @@ apis:
       crl:
         enabled: false
     eventsURL: ""
+    # Maximal size of a request body in bytes, e.g. of an event sent by a linked cloud. 0 means 4194304.
+    maxRequestBodySize: 4194304
     pullDevices:
       disabled: true
       interval: 5s
@@ -31,6 +33,11 @@ apis:
       authority: ""
       audience: ""
       ownerClaim: "sub"
+      # Owners (values of ownerClaim) allowed to add and delete any linked cloud and to see and delete
+      # the linked accounts of all users. When the list is empty, every authenticated user can add a linked cloud.
+      # A linked cloud can always be deleted by the user who created it; a linked cloud created before
+      # the creator was recorded can be deleted only by an administrator.
+      administrators: []
       redirectURL: ""
       http:
         maxIdleConns: 16

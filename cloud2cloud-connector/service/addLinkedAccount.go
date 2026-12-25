@@ -12,7 +12,6 @@ import (
 	"github.com/gorilla/mux"
 	cache "github.com/plgd-dev/go-coap/v3/pkg/cache"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
-	"github.com/plgd-dev/hub/v2/pkg/net/grpc"
 )
 
 type LinkedCloudHandler struct {
@@ -72,15 +71,15 @@ func (rh *RequestHandler) handleOAuth(w http.ResponseWriter, r *http.Request, li
 }
 
 func (rh *RequestHandler) addLinkedAccount(w http.ResponseWriter, r *http.Request) (int, error) {
-	userID, err := grpc.OwnerFromOutgoingTokenMD(r.Context(), rh.ownerClaim)
+	userID, err := rh.getOwner(r)
 	if err != nil {
-		return http.StatusUnauthorized, fmt.Errorf("cannot get usedID from Authorization header: %w", err)
+		return http.StatusUnauthorized, err
 	}
 	vars := mux.Vars(r)
 	cloudID := vars[cloudIDKey]
 	linkedCloud, ok := rh.store.LoadCloud(cloudID)
 	if !ok {
-		return http.StatusBadRequest, fmt.Errorf("invalid param cloud_id %v: not found", linkedCloud)
+		return http.StatusBadRequest, fmt.Errorf("invalid param cloud_id %v: not found", cloudID)
 	}
 	linkedAccount := store.LinkedAccount{
 		LinkedCloudID: cloudID,

@@ -40,7 +40,7 @@ func (h *linkedAccountLoader) Handle(ctx context.Context, iter store.LinkedAccou
 		}
 		_, _, err := h.cache.LoadOrCreateLinkedAccount(account)
 		if err != nil {
-			log.Errorf("cannot load linked account %+v: %w", account, err)
+			log.Errorf("cannot load linked account %v of linked cloud %v: %w", account.ID, account.LinkedCloudID, err)
 		}
 	}
 	return iter.Err()
@@ -81,6 +81,14 @@ func (s *Store) LoadCloud(cloudID string) (store.LinkedCloud, bool) {
 	return s.cache.LoadCloud(cloudID)
 }
 
+func (s *Store) LoadLinkedAccount(cloudID, linkedAccountID string) (store.LinkedAccount, bool) {
+	_, linkedAccount, err := s.cache.loadLinkedAccount(cloudID, linkedAccountID)
+	if err != nil {
+		return store.LinkedAccount{}, false
+	}
+	return linkedAccount.LinkedAccount(), true
+}
+
 func (s *Store) LoadOrCreateLinkedAccount(ctx context.Context, linkedAccount store.LinkedAccount) (store.LinkedAccount, bool, error) {
 	err := s.db.InsertLinkedAccount(ctx, linkedAccount)
 	if err != nil {
@@ -117,8 +125,9 @@ func (s *Store) LoadResourceSubscription(cloudID, linkedAccountID, deviceID, hre
 	return s.cache.LoadResourceSubscription(cloudID, linkedAccountID, deviceID, href)
 }
 
-func (s *Store) Dump() interface{} {
-	return s.cache.Dump()
+// Dump returns the linked clouds without secrets and the linked accounts accepted by the filter without tokens.
+func (s *Store) Dump(filter func(store.LinkedAccount) bool) interface{} {
+	return s.cache.Dump(filter)
 }
 
 func (s *Store) PullOutSubscription(subscripionID string) (SubscriptionData, bool) {

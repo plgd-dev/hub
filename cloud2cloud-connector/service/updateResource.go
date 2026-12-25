@@ -1,7 +1,6 @@
 package service
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -63,13 +62,12 @@ func updateDeviceResource(ctx context.Context, tracerProvider trace.TracerProvid
 		return "", nil, status, fmt.Errorf("unexpected statusCode %v", httpResp.StatusCode)
 	}
 	respContentType := httpResp.Header.Get(events.ContentTypeKey)
-	respContent := bytes.NewBuffer(make([]byte, 0, 1024))
-	_, err = respContent.ReadFrom(httpResp.Body)
+	respContent, err := readLinkedCloudResponse(httpResp.Body)
 	if err != nil {
 		return "", nil, commands.Status_UNAVAILABLE, fmt.Errorf("cannot read update response: %w", err)
 	}
 
-	return respContentType, respContent.Bytes(), commands.Status_OK, nil
+	return respContentType, respContent, commands.Status_OK, nil
 }
 
 func updateResource(ctx context.Context, tracerProvider trace.TracerProvider, raClient raService.ResourceAggregateClient, e *raEvents.ResourceUpdatePending, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud) error {

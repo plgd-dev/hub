@@ -91,6 +91,10 @@ func cancelDevicesSubscription(ctx context.Context, tracerProvider trace.TracerP
 func (s *SubscriptionManager) handleDevicesRegistered(ctx context.Context, d SubscriptionData, devices events.DevicesRegistered) error {
 	var errs []error
 	for _, device := range devices {
+		if err := validateDeviceID(device.ID); err != nil {
+			errs = append(errs, err)
+			continue
+		}
 		_, err := s.isClient.AddDevice(ctx, &pbIS.AddDeviceRequest{
 			DeviceId: device.ID,
 		})
