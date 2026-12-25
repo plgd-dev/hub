@@ -7,6 +7,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/plgd-dev/hub/v2/pkg/strings"
+	"github.com/plgd-dev/hub/v2/snippet-service/jq"
 )
 
 func checkConfigurationId(c string, isUpdate bool) error {
@@ -31,6 +32,11 @@ func (c *Condition) Validate(isUpdate bool) error {
 	}
 	if c.GetOwner() == "" {
 		return errors.New("missing owner")
+	}
+	if jqe := c.GetJqExpressionFilter(); jqe != "" {
+		if err := jq.Validate(jqe); err != nil {
+			return fmt.Errorf("invalid jqExpressionFilter: %w", err)
+		}
 	}
 	return nil
 }

@@ -11,6 +11,7 @@ import (
 	httpServer "github.com/plgd-dev/hub/v2/pkg/net/http/server"
 	otelClient "github.com/plgd-dev/hub/v2/pkg/opentelemetry/collector/client"
 	natsClient "github.com/plgd-dev/hub/v2/resource-aggregate/cqrs/eventbus/nats/client"
+	"github.com/plgd-dev/hub/v2/snippet-service/jq"
 	grpcService "github.com/plgd-dev/hub/v2/snippet-service/service/grpc"
 	storeConfig "github.com/plgd-dev/hub/v2/snippet-service/store/config"
 )
@@ -92,11 +93,23 @@ func (c *ClientsConfig) Validate() error {
 	return nil
 }
 
+type ConditionsConfig struct {
+	JqExpressionFilter jq.Config `yaml:"jqExpressionFilter" json:"jqExpressionFilter"`
+}
+
+func (c *ConditionsConfig) Validate() error {
+	if err := c.JqExpressionFilter.Validate(); err != nil {
+		return fmt.Errorf("jqExpressionFilter.%w", err)
+	}
+	return nil
+}
+
 type Config struct {
-	HubID   string        `yaml:"hubID" json:"hubId"`
-	Log     log.Config    `yaml:"log" json:"log"`
-	APIs    APIsConfig    `yaml:"apis" json:"apis"`
-	Clients ClientsConfig `yaml:"clients" json:"clients"`
+	HubID      string           `yaml:"hubID" json:"hubId"`
+	Log        log.Config       `yaml:"log" json:"log"`
+	APIs       APIsConfig       `yaml:"apis" json:"apis"`
+	Clients    ClientsConfig    `yaml:"clients" json:"clients"`
+	Conditions ConditionsConfig `yaml:"conditions" json:"conditions"`
 }
 
 func (c *Config) Validate() error {
@@ -108,6 +121,9 @@ func (c *Config) Validate() error {
 	}
 	if err := c.Clients.Validate(); err != nil {
 		return fmt.Errorf("clients.%w", err)
+	}
+	if err := c.Conditions.Validate(); err != nil {
+		return fmt.Errorf("conditions.%w", err)
 	}
 	if _, err := uuid.Parse(c.HubID); err != nil {
 		return fmt.Errorf("hubID('%v') - %w", c.HubID, err)

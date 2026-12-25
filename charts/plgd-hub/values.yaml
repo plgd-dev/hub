@@ -3393,6 +3393,12 @@ snippetservice:
                 keyFile:
                 certFile:
                 useSystemCAPool: false
+  conditions:
+    jqExpressionFilter:
+      # -- Maximal time to evaluate the jqExpressionFilter of one condition, 0s means the default 100ms
+      timeout: 100ms
+      # -- Maximal total time to evaluate the jqExpressionFilters of all conditions for one resource change, 0s means the default 1s
+      eventTimeout: 1s
 
 mockoauthserver:
   oauth:

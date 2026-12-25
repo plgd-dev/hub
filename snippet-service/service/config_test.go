@@ -2,11 +2,13 @@ package service_test
 
 import (
 	"testing"
+	"time"
 
 	"github.com/plgd-dev/hub/v2/pkg/log"
 	grpcServer "github.com/plgd-dev/hub/v2/pkg/net/grpc/server"
 	otelClient "github.com/plgd-dev/hub/v2/pkg/opentelemetry/collector/client"
 	natsClient "github.com/plgd-dev/hub/v2/resource-aggregate/cqrs/eventbus/nats/client"
+	"github.com/plgd-dev/hub/v2/snippet-service/jq"
 	"github.com/plgd-dev/hub/v2/snippet-service/service"
 	storeConfig "github.com/plgd-dev/hub/v2/snippet-service/store/config"
 	"github.com/plgd-dev/hub/v2/snippet-service/test"
@@ -263,6 +265,33 @@ func TestConfig(t *testing.T) {
 			cfg: func() service.Config {
 				cfg := test.MakeConfig(t)
 				cfg.Clients = service.ClientsConfig{}
+				return cfg
+			}(),
+			wantErr: true,
+		},
+		{
+			name: "valid - jq limits",
+			cfg: func() service.Config {
+				cfg := test.MakeConfig(t)
+				cfg.Conditions.JqExpressionFilter = jq.Config{Timeout: time.Second, EventTimeout: time.Minute}
+				return cfg
+			}(),
+			wantErr: false,
+		},
+		{
+			name: "invalid - negative jq timeout",
+			cfg: func() service.Config {
+				cfg := test.MakeConfig(t)
+				cfg.Conditions.JqExpressionFilter.Timeout = -time.Second
+				return cfg
+			}(),
+			wantErr: true,
+		},
+		{
+			name: "invalid - negative jq event timeout",
+			cfg: func() service.Config {
+				cfg := test.MakeConfig(t)
+				cfg.Conditions.JqExpressionFilter.EventTimeout = -time.Second
 				return cfg
 			}(),
 			wantErr: true,

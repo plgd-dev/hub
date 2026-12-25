@@ -1099,6 +1099,8 @@ global:
 | snippetservice.clients.storage.mongoDB.tls.useSystemCAPool | bool | `false` |  |
 | snippetservice.clients.storage.mongoDB.uri | string | `nil` |  |
 | snippetservice.clients.storage.use | string | `"mongoDB"` |  |
+| snippetservice.conditions.jqExpressionFilter.eventTimeout | string | `"1s"` | Maximal total time to evaluate the jqExpressionFilters of all conditions for one resource change, 0s means the default 1s |
+| snippetservice.conditions.jqExpressionFilter.timeout | string | `"100ms"` | Maximal time to evaluate the jqExpressionFilter of one condition, 0s means the default 100ms |
 | snippetservice.config | object | `{"fileName":"service.yaml","mountPath":"/config","volume":"config"}` | Service configuration |
 | snippetservice.config.fileName | string | `"service.yaml"` | File name for config file |
 | snippetservice.config.mountPath | string | `"/config"` | Mount path |
