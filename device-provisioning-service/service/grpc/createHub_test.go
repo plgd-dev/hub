@@ -2,6 +2,7 @@ package grpc_test
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/fullstorydev/grpchan/inprocgrpc"
@@ -14,10 +15,18 @@ import (
 	hubTest "github.com/plgd-dev/hub/v2/test"
 	"github.com/plgd-dev/hub/v2/test/config"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestDeviceProvisionServiceServerCreateHub(t *testing.T) {
 	h := test.NewHub(uuid.NewString(), test.DPSOwner)
+	authorizationWithFile, ok := proto.Clone(h.GetAuthorization()).(*pb.AuthorizationConfig)
+	require.True(t, ok)
+	authorizationWithFile.Provider.ClientSecret = os.Getenv("TEST_ROOT_CA_KEY")
+	caWithFile, ok := proto.Clone(h.GetCertificateAuthority()).(*pb.GrpcClientConfig)
+	require.True(t, ok)
+	caWithFile.Grpc.Tls.Cert = os.Getenv("TEST_ROOT_CA_CERT")
+	caWithFile.Grpc.Tls.Key = os.Getenv("TEST_ROOT_CA_KEY")
 	type args struct {
 		req *pb.CreateHubRequest
 	}
@@ -31,6 +40,32 @@ func TestDeviceProvisionServiceServerCreateHub(t *testing.T) {
 			name: "invalidID",
 			args: args{
 				req: &pb.CreateHubRequest{},
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid-clientSecret-file",
+			args: args{
+				req: &pb.CreateHubRequest{
+					HubId:                h.GetHubId(),
+					Gateways:             h.GetGateways(),
+					CertificateAuthority: h.GetCertificateAuthority(),
+					Authorization:        authorizationWithFile,
+					Name:                 h.GetName(),
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid-tls-file",
+			args: args{
+				req: &pb.CreateHubRequest{
+					HubId:                h.GetHubId(),
+					Gateways:             h.GetGateways(),
+					CertificateAuthority: caWithFile,
+					Authorization:        h.GetAuthorization(),
+					Name:                 h.GetName(),
+				},
 			},
 			wantErr: true,
 		},

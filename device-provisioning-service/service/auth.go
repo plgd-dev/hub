@@ -1,7 +1,9 @@
 package service
 
 import (
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
@@ -16,7 +18,28 @@ type AuthHandler interface {
 	VerifyPeerCertificate(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error
 	VerifyConnection(tls.ConnectionState) error
 
-	GetChainsCache() *cache.Cache[uint64, [][]*x509.Certificate]
+	GetChainsCache() *ChainsCache
+}
+
+// ChainsCache stores verified certificate chains by the SHA-256 digest of the peer certificate.
+type ChainsCache = cache.Cache[[sha256.Size]byte, [][]*x509.Certificate]
+
+func chainsCacheKey(certRaw []byte) [sha256.Size]byte {
+	return sha256.Sum256(certRaw)
+}
+
+// loadVerifiedChains returns the verified chains stored for the peer certificate.
+// The stored leaf certificate must be equal to the peer certificate.
+func loadVerifiedChains(c *ChainsCache, certRaw []byte) [][]*x509.Certificate {
+	v := c.Load(chainsCacheKey(certRaw))
+	if v == nil {
+		return nil
+	}
+	chains := v.Data()
+	if len(chains) == 0 || len(chains[0]) == 0 || !bytes.Equal(chains[0][0].Raw, certRaw) {
+		return nil
+	}
+	return chains
 }
 
 func verifyChain(certificates, certificatesAuthority []*x509.Certificate, currentTime time.Time) ([][]*x509.Certificate, error) {
@@ -43,12 +66,12 @@ func verifyChain(certificates, certificatesAuthority []*x509.Certificate, curren
 
 type DefaultAuthHandler struct {
 	config                Config
-	chainsCache           *cache.Cache[uint64, [][]*x509.Certificate]
+	chainsCache           *ChainsCache
 	enrollmentGroupsCache *EnrollmentGroupsCache
 }
 
 func MakeDefaultAuthHandler(config Config, enrollmentGroupsCache *EnrollmentGroupsCache) DefaultAuthHandler {
-	chainsCache := cache.NewCache[uint64, [][]*x509.Certificate]()
+	chainsCache := cache.NewCache[[sha256.Size]byte, [][]*x509.Certificate]()
 	return DefaultAuthHandler{
 		config:                config,
 		chainsCache:           chainsCache,
@@ -56,7 +79,7 @@ func MakeDefaultAuthHandler(config Config, enrollmentGroupsCache *EnrollmentGrou
 	}
 }
 
-func (d DefaultAuthHandler) GetChainsCache() *cache.Cache[uint64, [][]*x509.Certificate] {
+func (d DefaultAuthHandler) GetChainsCache() *ChainsCache {
 	return d.chainsCache
 }
 
@@ -84,7 +107,7 @@ func (d DefaultAuthHandler) VerifyPeerCertificate(rawCerts [][]byte, _ [][]*x509
 		}
 		chains, err := verifyChain(certs, g.AttestationMechanismX509CertificateChain, currentTime)
 		if err == nil {
-			el, loaded := d.chainsCache.LoadOrStore(toCRC64(certs[0].Raw), cache.NewElement(chains, time.Now().Add(d.config.APIs.COAP.InactivityMonitor.Timeout), nil))
+			el, loaded := d.chainsCache.LoadOrStore(chainsCacheKey(certs[0].Raw), cache.NewElement(chains, time.Now().Add(d.config.APIs.COAP.InactivityMonitor.Timeout), nil))
 			if loaded {
 				el.ValidUntil.Store(time.Now().Add(d.config.APIs.COAP.InactivityMonitor.Timeout / 2))
 			}

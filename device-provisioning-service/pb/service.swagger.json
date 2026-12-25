@@ -1024,7 +1024,7 @@
         },
         "preSharedKey": {
           "type": "string",
-          "title": "Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: \u003c/path/to/psk\u003e,\u003cdata:;base64,{PSK in BASE64}\u003e"
+          "title": "Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: \u003cdata:;base64,{PSK in BASE64}\u003e, \u003c/path/to/psk\u003e (file paths only in the service configuration file, not through the API)"
         },
         "name": {
           "type": "string",
@@ -1241,7 +1241,7 @@
         "clientSecret": {
           "type": "string",
           "description": "@gotags: bson:\"clientSecret\"",
-          "title": "client secret. Supported formats: \u003c/path/to/clientSecret\u003e,\u003cdata:;base64,{ClientSecret in BASE64}\u003e"
+          "title": "client secret. Supported formats: \u003cdata:;base64,{ClientSecret in BASE64}\u003e, \u003c/path/to/clientSecret\u003e (file paths only in the service configuration file, not through the API)"
         },
         "http": {
           "$ref": "#/definitions/pbHttpConfig",
@@ -1292,7 +1292,7 @@
         },
         "preSharedKey": {
           "type": "string",
-          "title": "Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: \u003c/path/to/psk\u003e,\u003cdata:;base64,{PSK in BASE64}\u003e"
+          "title": "Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: \u003cdata:;base64,{PSK in BASE64}\u003e, \u003c/path/to/psk\u003e (file paths only in the service configuration file, not through the API)"
         },
         "name": {
           "type": "string",
@@ -1566,7 +1566,7 @@
         "preSharedKey": {
           "type": "string",
           "description": "@gotags: bson:\"preSharedKey\"",
-          "title": "Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: \u003c/path/to/psk\u003e,\u003cdata:;base64,{PSK in BASE64}\u003e"
+          "title": "Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: \u003cdata:;base64,{PSK in BASE64}\u003e, \u003c/path/to/psk\u003e (file paths only in the service configuration file, not through the API)"
         },
         "name": {
           "type": "string",
@@ -1806,17 +1806,17 @@
             "type": "string"
           },
           "description": "@gotags: bson:\"ca_pool\"",
-          "title": "the root certificates. Supported formats: \u003c/path/to/cert.pem\u003e,\u003cdata:;base64,{PEM in BASE64}\u003e"
+          "title": "the root certificates. Supported formats: \u003cdata:;base64,{PEM in BASE64}\u003e, \u003c/path/to/cert.pem\u003e (file paths only in the service configuration file, not through the API)"
         },
         "key": {
           "type": "string",
           "description": "@gotags: bson:\"key\"",
-          "title": "private key. Supported formats: \u003c/path/to/cert.pem\u003e,\u003cdata:;base64,{PEM in BASE64}\u003e"
+          "title": "private key. Supported formats: \u003cdata:;base64,{PEM in BASE64}\u003e, \u003c/path/to/cert.pem\u003e (file paths only in the service configuration file, not through the API)"
         },
         "cert": {
           "type": "string",
           "description": "@gotags: bson:\"cert\"",
-          "title": "certificate. Supported formats: \u003c/path/to/cert.pem\u003e,\u003cdata:;base64,{PEM in BASE64}\u003e"
+          "title": "certificate. Supported formats: \u003cdata:;base64,{PEM in BASE64}\u003e, \u003c/path/to/cert.pem\u003e (file paths only in the service configuration file, not through the API)"
         },
         "useSystemCaPool": {
           "type": "boolean",
@@ -1844,7 +1844,7 @@
         "certificateChain": {
           "type": "string",
           "description": "@gotags: bson:\"certificateChain\"",
-          "title": "chain certficates authorities: ..\u003c-intermediateCA1\u003c-intermediateCA\u003c-RootCA which is used to match enrollment group. Supported formats: \u003c/path/to/cert.pem\u003e,\u003cdata:;base64,{PEM in BASE64}\u003e"
+          "title": "chain certficates authorities: ..\u003c-intermediateCA1\u003c-intermediateCA\u003c-RootCA which is used to match enrollment group. Supported formats: \u003cdata:;base64,{PEM in BASE64}\u003e, \u003c/path/to/cert.pem\u003e (file paths only in the service configuration file, not through the API)"
         },
         "leadCertificateName": {
           "type": "string",

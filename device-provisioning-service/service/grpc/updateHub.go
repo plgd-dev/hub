@@ -39,7 +39,7 @@ func (d *DeviceProvisionServiceServer) UpdateHub(ctx context.Context, req *pb.Up
 		return nil, status.Errorf(codes.Unauthenticated, "cannot get owner: %v", err)
 	}
 
-	err = d.store.UpdateHub(ctx, owner, &pb.Hub{
+	h := &pb.Hub{
 		Id:                   req.GetId(),
 		HubId:                req.GetHub().GetHubId(),
 		Gateways:             req.GetHub().GetGateways(),
@@ -47,7 +47,11 @@ func (d *DeviceProvisionServiceServer) UpdateHub(ctx context.Context, req *pb.Up
 		Authorization:        req.GetHub().GetAuthorization(),
 		Name:                 req.GetHub().GetName(),
 		Owner:                owner,
-	})
+	}
+	if err = pb.ValidateNoFileReferences(h.FileReferences()); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "hub('%v'): %v", req.GetId(), err)
+	}
+	err = d.store.UpdateHub(ctx, owner, h)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNilDocument) {
 			return nil, status.Errorf(codes.NotFound, errHubNotFoundFmt, req.GetId())

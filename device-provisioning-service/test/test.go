@@ -2,6 +2,7 @@ package test
 
 import (
 	"context"
+	"encoding/base64"
 	"os"
 	"sync"
 	"testing"
@@ -386,6 +387,39 @@ func ClearDB(t require.TestingT) {
 	defer shutdown()
 }
 
+// FileToDataURI returns the content of the file as a data URI, the API accepts only data URIs.
+func FileToDataURI(path string) string {
+	if path == "" || urischeme.URIScheme(path).IsData() {
+		return path
+	}
+	data, err := urischeme.URIScheme(path).Read()
+	if err != nil {
+		return path
+	}
+	return "data:;base64," + base64.StdEncoding.EncodeToString(data)
+}
+
+func tlsFilesToDataURIs(tls *pb.TlsConfig) {
+	if tls == nil {
+		return
+	}
+	for i, ca := range tls.GetCaPool() {
+		tls.CaPool[i] = FileToDataURI(ca)
+	}
+	tls.Cert = FileToDataURI(tls.GetCert())
+	tls.Key = FileToDataURI(tls.GetKey())
+}
+
+// HubFilesToDataURIs replaces the file paths in the hub with data URIs, as required for hubs that are not
+// defined in the configuration file.
+func HubFilesToDataURIs(h *pb.Hub) {
+	tlsFilesToDataURIs(h.GetCertificateAuthority().GetGrpc().GetTls())
+	if p := h.GetAuthorization().GetProvider(); p != nil {
+		p.ClientSecret = FileToDataURI(p.GetClientSecret())
+		tlsFilesToDataURIs(p.GetHttp().GetTls())
+	}
+}
+
 func NewHub(id, owner string) *pb.Hub {
 	return &store.Hub{
 		Owner:    owner,
@@ -407,7 +441,7 @@ func NewHub(id, owner string) *pb.Hub {
 				Name:         "plgd",
 				Authority:    "authority",
 				ClientId:     "clientId",
-				ClientSecret: os.Getenv("TEST_ROOT_CA_CERT"),
+				ClientSecret: FileToDataURI(os.Getenv("TEST_ROOT_CA_CERT")),
 				Http: &pb.HttpConfig{
 					Tls: &pb.TlsConfig{
 						UseSystemCaPool: true,
@@ -428,7 +462,7 @@ func NewEnrollmentGroup(t *testing.T, id, owner string) *pb.EnrollmentGroup {
 		Owner: owner,
 		AttestationMechanism: &pb.AttestationMechanism{
 			X509: &pb.X509Configuration{
-				CertificateChain:    os.Getenv("TEST_DPS_INTERMEDIATE_CA_CERT"),
+				CertificateChain:    FileToDataURI(os.Getenv("TEST_DPS_INTERMEDIATE_CA_CERT")),
 				LeadCertificateName: certs[0].Subject.CommonName,
 			},
 		},

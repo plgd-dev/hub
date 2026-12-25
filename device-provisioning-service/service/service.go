@@ -139,7 +139,8 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 
 	storePreConfiguredEnrollmentGroups(ctx, config, store)
 
-	enrollmentGroupsCache := NewEnrollmentGroupsCache(ctx, config.Clients.Storage.CacheExpiration, store, logger)
+	fileRefs := NewFileReferenceAllowlist(config.EnrollmentGroups)
+	enrollmentGroupsCache := NewEnrollmentGroupsCache(ctx, config.Clients.Storage.CacheExpiration, store, fileRefs, logger)
 	closer.AddFunc(enrollmentGroupsCache.Close)
 	enrollmentGroupsRunner := periodic.New(ctx.Done(), config.Clients.Storage.CacheExpiration/2)
 	enrollmentGroupsRunner(func(now time.Time) bool {
@@ -169,7 +170,7 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 		}
 	}
 
-	linkedHubCache := NewLinkedHubCache(ctx, config.Clients.Storage.CacheExpiration, store, fileWatcher, logger, tracerProvider)
+	linkedHubCache := NewLinkedHubCache(ctx, config.Clients.Storage.CacheExpiration, store, fileRefs, fileWatcher, logger, tracerProvider)
 	s := Service{
 		config:         config,
 		linkedHubCache: linkedHubCache,
@@ -246,10 +247,8 @@ func (server *Service) getVerifiedChain(ctx context.Context, conn net.Conn) (ver
 		server.logger.With(remoterAddr, conn.RemoteAddr().String()).Debugf("cannot get verified chain: peer certificates are empty")
 		return nil
 	}
-	id := toCRC64(certRaw)
-	v := server.authHandler.GetChainsCache().Load(id)
-	if v != nil {
-		return v.Data()
+	if chains := loadVerifiedChains(server.authHandler.GetChainsCache(), certRaw); chains != nil {
+		return chains
 	}
 	server.logger.With(remoterAddr, conn.RemoteAddr().String()).Debugf("cannot get verified chain: it is not set")
 	return nil

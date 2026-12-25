@@ -123,6 +123,10 @@ The plgd device provisioning service uses MongoDB database.
 
 Enrollment group entry configuration.
 
+**Matching of devices to enrollment groups:** A device is assigned to the enrollment group whose `attestationMechanism.x509.certificateChain` signed the most specific certificate of the device certificate chain. If the device certificate chain matches enrollment groups of more than one owner (for example, two owners registered the same manufacturer CA, or one owner registered the root CA and another owner an intermediate CA of the same hierarchy), the device is not provisioned until the conflicting enrollment groups are removed. Among matching enrollment groups of one owner, the most specific one is used, and for equally specific groups the one with the lowest ID.
+
+**File paths and the HTTP API:** File paths (e.g. `/secrets/psk`) are read only for the enrollment groups and hubs defined in this configuration file. Enrollment groups and hubs created or updated through the HTTP API must carry certificates, keys, pre-shared keys and client secrets inline as data URIs (`data:;base64,...`). Stored records with a file path that is not set for the record in this configuration file are not used.
+
 | Property | Type | Description | Default |
 | ---------- | -------- | -------------- | ------- |
 | `enrollmentGroups.[].id` | string | `Unique enrollment group id in GUID format` | `""` |
@@ -174,4 +178,3 @@ OAuth2.0 Client is used to obtain JWT with ownerClaim and deviceIDClaim via the 
 
 ::: tip Audience
 You might have one client, but multiple APIs registered in the OAuth2.0 Server. What you might want to prevent is to be able to contact all the APIs of your system with one token. This audience allows you to request the token for a specific API. If you configure it to myplgdc2c.api in the Auth0, you have to set it here if you want to also validate it.
-:::

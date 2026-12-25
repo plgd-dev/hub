@@ -12,7 +12,6 @@ import (
 
 	"github.com/plgd-dev/go-coap/v3/message/pool"
 	"github.com/plgd-dev/go-coap/v3/mux"
-	"github.com/plgd-dev/go-coap/v3/pkg/cache"
 	caService "github.com/plgd-dev/hub/v2/certificate-authority/test"
 	hubCoapGWTest "github.com/plgd-dev/hub/v2/coap-gateway/test"
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/pb"
@@ -386,7 +385,7 @@ func newTestRequestHandlerWithAuthCounter(t *testing.T, dpsCfg service.Config, e
 	}
 }
 
-func (h *testRequestHandlerWithAuthCounter) GetChainsCache() *cache.Cache[uint64, [][]*x509.Certificate] {
+func (h *testRequestHandlerWithAuthCounter) GetChainsCache() *service.ChainsCache {
 	return h.a.GetChainsCache()
 }
 
@@ -492,7 +491,7 @@ func TestProvisioningWithDeletedEnrollmentGroup(t *testing.T) {
 	count, err = store.DeleteHubs(ctx, test.DPSOwner, &pb.GetHubsRequest{})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), count)
-	ah := newTestRequestHandlerWithAuthCounter(t, dpsCfg, service.NewEnrollmentGroupsCache(ctx, time.Minute, store, log.Get()), func(verifyCertificateCount, _ uint64) bool {
+	ah := newTestRequestHandlerWithAuthCounter(t, dpsCfg, service.NewEnrollmentGroupsCache(ctx, time.Minute, store, service.NewFileReferenceAllowlist(dpsCfg.EnrollmentGroups), log.Get()), func(verifyCertificateCount, _ uint64) bool {
 		// verification of certificates was tried multiple times
 		return verifyCertificateCount < 2
 	}, func(_, verifyConnectionCount uint64) bool {

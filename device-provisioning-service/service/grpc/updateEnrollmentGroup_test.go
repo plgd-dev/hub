@@ -2,6 +2,7 @@ package grpc_test
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/fullstorydev/grpchan/inprocgrpc"
@@ -49,6 +50,39 @@ func TestDeviceProvisionServiceServerUpdateEnrollmentGroup(t *testing.T) {
 				},
 			},
 			want: egUpd,
+		},
+		{
+			name: "invalid-preSharedKey-file",
+			args: args{
+				req: &pb.UpdateEnrollmentGroupRequest{
+					Id: eg.GetId(),
+					EnrollmentGroup: &pb.UpdateEnrollmentGroup{
+						AttestationMechanism: egUpd.GetAttestationMechanism(),
+						HubIds:               eg.GetHubIds(),
+						PreSharedKey:         os.Getenv("TEST_ROOT_CA_KEY"),
+						Name:                 egUpd.GetName(),
+					},
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid-certificateChain-file",
+			args: args{
+				req: &pb.UpdateEnrollmentGroupRequest{
+					Id: eg.GetId(),
+					EnrollmentGroup: &pb.UpdateEnrollmentGroup{
+						AttestationMechanism: &pb.AttestationMechanism{
+							X509: &pb.X509Configuration{
+								CertificateChain: os.Getenv("TEST_DPS_INTERMEDIATE_CA_CERT"),
+							},
+						},
+						HubIds: eg.GetHubIds(),
+						Name:   egUpd.GetName(),
+					},
+				},
+			},
+			wantErr: true,
 		},
 		{
 			name: "invalid",

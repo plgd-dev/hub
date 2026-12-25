@@ -2,6 +2,7 @@ package grpc_test
 
 import (
 	"context"
+	"os"
 	"testing"
 
 	"github.com/fullstorydev/grpchan/inprocgrpc"
@@ -14,6 +15,7 @@ import (
 	hubTest "github.com/plgd-dev/hub/v2/test"
 	"github.com/plgd-dev/hub/v2/test/config"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestDeviceProvisionServiceServerUpdateHub(t *testing.T) {
@@ -25,6 +27,9 @@ func TestDeviceProvisionServiceServerUpdateHub(t *testing.T) {
 	hUpd := h
 	hUpd.Gateways = []string{"coaps://123"}
 	hUpd.Name = "new name"
+	authorizationWithFile, ok := proto.Clone(h.GetAuthorization()).(*pb.AuthorizationConfig)
+	require.True(t, ok)
+	authorizationWithFile.Provider.ClientSecret = os.Getenv("TEST_ROOT_CA_KEY")
 
 	type args struct {
 		req *pb.UpdateHubRequest
@@ -49,6 +54,21 @@ func TestDeviceProvisionServiceServerUpdateHub(t *testing.T) {
 				},
 			},
 			want: hUpd,
+		},
+		{
+			name: "invalid-clientSecret-file",
+			args: args{
+				req: &pb.UpdateHubRequest{
+					Id: hUpd.GetId(),
+					Hub: &pb.UpdateHub{
+						Gateways:             hUpd.GetGateways(),
+						CertificateAuthority: hUpd.GetCertificateAuthority(),
+						Authorization:        authorizationWithFile,
+						Name:                 hUpd.GetName(),
+					},
+				},
+			},
+			wantErr: true,
 		},
 		{
 			name: "invalid",
