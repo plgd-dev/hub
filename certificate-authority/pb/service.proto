@@ -34,6 +34,7 @@ option go_package = "github.com/plgd-dev/hub/v2/certificate-authority/pb;pb";
 service CertificateAuthority {
   // SignIdentityCertificate sends a Identity Certificate Signing Request to the certificate authority 
   // and obtains a signed certificate. Both in the PEM format. It adds EKU: '1.3.6.1.4.1.44924.1.6' .
+  // The issued certificate is an end-entity certificate without subject alternative names.
   rpc SignIdentityCertificate(SignCertificateRequest) returns (SignCertificateResponse) {
     option (google.api.http) = {
       post: "/api/v1/sign/identity-csr"
@@ -50,6 +51,7 @@ service CertificateAuthority {
   
   // SignCertificate sends a Certificate Signing Request to the certificate authority 
   // and obtains a signed certificate. Both in the PEM format.
+  // The issued certificate is an end-entity certificate without subject alternative names. Only the EKUs serverAuth, clientAuth and '1.3.6.1.4.1.44924.1.6' are taken from the request, other extensions of the request are ignored.
   rpc SignCertificate(SignCertificateRequest) returns (SignCertificateResponse) {
     option (google.api.http) = {
       post: "/api/v1/sign/csr"

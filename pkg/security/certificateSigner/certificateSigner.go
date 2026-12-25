@@ -122,6 +122,14 @@ func (s *CertificateSigner) Sign(_ context.Context, csr []byte) ([]byte, error) 
 		return nil, err
 	}
 
+	extKeyUsage, unknownExtKeyUsage, err := getAllowedExtKeyUsages(parsedCSR)
+	if err != nil {
+		return nil, err
+	}
+
+	// Extensions requested in the CSR are never copied to the certificate. Only the subject,
+	// the subject alternative names and allowed extended key usages are taken from the CSR,
+	// all other extensions are set by the signer.
 	template := x509.Certificate{
 		SerialNumber:          serialNumber,
 		NotBefore:             notBefore,
@@ -134,13 +142,20 @@ func (s *CertificateSigner) Sign(_ context.Context, csr []byte) ([]byte, error) 
 		IPAddresses:           parsedCSR.IPAddresses,
 		URIs:                  parsedCSR.URIs,
 		EmailAddresses:        parsedCSR.EmailAddresses,
-		ExtraExtensions:       parsedCSR.Extensions,
+		BasicConstraintsValid: true,
+		IsCA:                  false,
+		KeyUsage:              getKeyUsage(parsedCSR.PublicKey),
+		ExtKeyUsage:           extKeyUsage,
+		UnknownExtKeyUsage:    unknownExtKeyUsage,
 		CRLDistributionPoints: s.cfg.CRLDistributionPoints,
 	}
 	if s.cfg.OverrideCertTemplate != nil {
 		if err = s.cfg.OverrideCertTemplate(&template); err != nil {
 			return nil, err
 		}
+	}
+	if template.IsCA {
+		return nil, errors.New("cannot sign CA certificate")
 	}
 	signedCsr, err := x509.CreateCertificate(rand.Reader, &template, s.caCert[0], parsedCSR.PublicKey, s.caKey)
 	if err != nil {

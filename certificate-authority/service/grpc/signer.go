@@ -133,6 +133,11 @@ func (s *Signer) prepareSigningRecord(ctx context.Context, template *x509.Certif
 		return nil, err
 	}
 	template.Subject = subject
+	// certificates are bound to the identity in the common name, subject alternative names are not issued
+	template.DNSNames = nil
+	template.IPAddresses = nil
+	template.URIs = nil
+	template.EmailAddresses = nil
 	owner, err := ownerToUUID(ctx, s.ownerClaim)
 	if err != nil {
 		return nil, err
