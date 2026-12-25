@@ -179,7 +179,7 @@ func newSubscriptionManager(ctx context.Context, cfg Config, gwClient pbGRPC.Grp
 		}
 	})
 
-	subMgr := NewSubscriptionManager(ctx, store, gwClient, cfg.Clients.Subscription.HTTP.ReconnectInterval, emitEvent)
+	subMgr := NewSubscriptionManager(ctx, store, gwClient, cfg.Clients.Subscription.HTTP.ReconnectInterval, emitEvent, ownerClaimOrDefault(cfg.APIs.HTTP.Authorization.OwnerClaim))
 	if err := subMgr.LoadSubscriptions(); err != nil {
 		fl.Execute()
 		return nil, nil, fmt.Errorf("cannot load subscriptions: %w", err)
@@ -264,7 +264,7 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 		subMgr.Run()
 	}()
 
-	requestHandler := NewRequestHandler(gwClient, raClient, subMgr, emitEvent, destinationPolicy, ownerClaimOrDefault(config.APIs.HTTP.Authorization.OwnerClaim))
+	requestHandler := NewRequestHandler(gwClient, raClient, subMgr, emitEvent, destinationPolicy, validator, ownerClaimOrDefault(config.APIs.HTTP.Authorization.OwnerClaim))
 
 	httpServer := http.Server{
 		Handler:           pkgHttp.OpenTelemetryNewHandler(NewHTTP(requestHandler, auth, logger), serviceName, tracerProvider),

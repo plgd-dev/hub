@@ -7,29 +7,43 @@ import (
 
 	"github.com/gorilla/mux"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-gateway/store"
-	pkgGrpc "github.com/plgd-dev/hub/v2/pkg/net/grpc"
 	pkgHttp "github.com/plgd-dev/hub/v2/pkg/net/http"
+	pkgJwt "github.com/plgd-dev/hub/v2/pkg/security/jwt"
 )
 
 var errSubscriptionNotFound = errors.New("not found")
 
-func ownerFromToken(ownerClaim, token string) (string, error) {
-	return pkgGrpc.ParseOwnerFromJwtToken(ownerClaim, token)
+// ownerFromRequest returns the access token of the request and the owner from its verified claims.
+func (rh *RequestHandler) ownerFromRequest(r *http.Request) (string, string, error) {
+	token, err := pkgHttp.GetToken(r.Header.Get("Authorization"))
+	if err != nil {
+		return "", "", fmt.Errorf("invalid accessToken(%w)", err)
+	}
+	if rh.validator == nil {
+		return "", "", errors.New("invalid accessToken(validator is not set)")
+	}
+	claims := pkgJwt.Claims{}
+	if err = rh.validator.ParseWithClaims(r.Context(), token, &claims); err != nil {
+		return "", "", fmt.Errorf("invalid accessToken(%w)", err)
+	}
+	owner, err := claims.GetOwner(rh.ownerClaim)
+	if err != nil {
+		return "", "", fmt.Errorf("invalid accessToken(%w)", err)
+	}
+	if owner == "" {
+		return "", "", fmt.Errorf("invalid accessToken(claim '%v' was not found)", rh.ownerClaim)
+	}
+	return token, owner, nil
 }
 
 // checkSubscriptionAccess verifies that the subscription belongs to the owner of the request and that it is
 // addressed by the right path. A subscription of another owner is reported as not found.
-func checkSubscriptionAccess(ownerClaim string, r *http.Request, sub store.Subscription, typ store.Type) (int, error) {
-	token, err := pkgHttp.GetToken(r.Header.Get("Authorization"))
+func (rh *RequestHandler) checkSubscriptionAccess(r *http.Request, sub store.Subscription, typ store.Type) (int, error) {
+	_, owner, err := rh.ownerFromRequest(r)
 	if err != nil {
-		return http.StatusUnauthorized, fmt.Errorf("invalid accessToken(%w)", err)
+		return http.StatusUnauthorized, err
 	}
-	owner, err := ownerFromToken(ownerClaim, token)
-	if err != nil {
-		return http.StatusUnauthorized, fmt.Errorf("invalid accessToken(%w)", err)
-	}
-	subOwner, err := ownerFromToken(ownerClaim, sub.AccessToken)
-	if err != nil || subOwner != owner {
+	if sub.Owner == "" || sub.Owner != owner {
 		return http.StatusNotFound, errSubscriptionNotFound
 	}
 	if sub.Type != typ {
@@ -52,7 +66,7 @@ func (rh *RequestHandler) loadSubscription(r *http.Request, typ store.Type) (sto
 	if !ok {
 		return store.Subscription{}, http.StatusNotFound, errSubscriptionNotFound
 	}
-	if code, err := checkSubscriptionAccess(rh.ownerClaim, r, sub, typ); err != nil {
+	if code, err := rh.checkSubscriptionAccess(r, sub, typ); err != nil {
 		return store.Subscription{}, code, err
 	}
 	return sub, http.StatusOK, nil

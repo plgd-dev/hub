@@ -22,9 +22,10 @@ type SubscriptionManager struct {
 	gwClient          pb.GrpcGatewayClient
 	reconnectInterval time.Duration
 	emitEvent         emitEventFunc
+	ownerClaim        string
 }
 
-func NewSubscriptionManager(ctx context.Context, store store.Store, gwClient pb.GrpcGatewayClient, reconnectInterval time.Duration, emitEvent emitEventFunc) *SubscriptionManager {
+func NewSubscriptionManager(ctx context.Context, store store.Store, gwClient pb.GrpcGatewayClient, reconnectInterval time.Duration, emitEvent emitEventFunc, ownerClaim string) *SubscriptionManager {
 	return &SubscriptionManager{
 		store:             store,
 		reconnectInterval: reconnectInterval,
@@ -32,6 +33,7 @@ func NewSubscriptionManager(ctx context.Context, store store.Store, gwClient pb.
 		gwClient:          gwClient,
 		ctx:               ctx,
 		emitEvent:         emitEvent,
+		ownerClaim:        ownerClaim,
 	}
 }
 
@@ -44,6 +46,13 @@ func (l *subscriptionLoader) Handle(ctx context.Context, iter store.Subscription
 		var s store.Subscription
 		if !iter.Next(ctx, &s) {
 			break
+		}
+		if s.Owner == "" {
+			// Subscriptions stored before the owner was recorded: the token was verified when the subscription was
+			// created, so the owner is taken from the stored token.
+			if owner, err := grpc.ParseOwnerFromJwtToken(l.s.ownerClaim, s.AccessToken); err == nil {
+				s.Owner = owner
+			}
 		}
 		l.s.storeToSubs(s)
 	}

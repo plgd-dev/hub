@@ -39,8 +39,31 @@ func (s *memStore) PopSubscription(_ context.Context, subscriptionID string) (st
 	return sub, nil
 }
 
-func (s *memStore) LoadSubscriptions(context.Context, store.SubscriptionQuery, store.SubscriptionHandler) error {
+type memIter struct {
+	subs []store.Subscription
+}
+
+func (i *memIter) Next(_ context.Context, s *store.Subscription) bool {
+	if len(i.subs) == 0 {
+		return false
+	}
+	*s = i.subs[0]
+	i.subs = i.subs[1:]
+	return true
+}
+
+func (i *memIter) Err() error {
 	return nil
+}
+
+func (s *memStore) LoadSubscriptions(ctx context.Context, _ store.SubscriptionQuery, h store.SubscriptionHandler) error {
+	s.mutex.Lock()
+	subs := make([]store.Subscription, 0, len(s.subs))
+	for _, sub := range s.subs {
+		subs = append(subs, sub)
+	}
+	s.mutex.Unlock()
+	return h.Handle(ctx, &memIter{subs: subs})
 }
 
 func (s *memStore) IncrementSubscriptionSequenceNumber(context.Context, string) (uint64, error) {
@@ -58,10 +81,42 @@ func (s *memStore) has(id string) bool {
 	return ok
 }
 
-func makeTestToken(t *testing.T, claims jwt.MapClaims) string {
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte("secret"))
+const testTokenSecret = "secret"
+
+func makeTestTokenWithSecret(t *testing.T, claims jwt.MapClaims, secret string) string {
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString([]byte(secret))
 	require.NoError(t, err)
 	return token
+}
+
+func makeTestToken(t *testing.T, claims jwt.MapClaims) string {
+	return makeTestTokenWithSecret(t, claims, testTokenSecret)
+}
+
+// hmacValidator verifies the signature of the test tokens.
+type hmacValidator struct{}
+
+func (hmacValidator) ParseWithClaims(_ context.Context, token string, claims jwt.Claims) error {
+	_, err := jwt.ParseWithClaims(token, claims, func(*jwt.Token) (interface{}, error) {
+		return []byte(testTokenSecret), nil
+	}, jwt.WithValidMethods([]string{jwt.SigningMethodHS256.Alg()}))
+	return err
+}
+
+func TestLoadSubscriptionsSetsOwnerOfLegacySubscriptions(t *testing.T) {
+	const ownerClaim = "https://plgd.dev/owner"
+	st := &memStore{subs: map[string]store.Subscription{
+		"legacy":   {ID: "legacy", AccessToken: makeTestToken(t, jwt.MapClaims{ownerClaim: "owner"})},
+		"recorded": {ID: "recorded", AccessToken: makeTestToken(t, jwt.MapClaims{ownerClaim: "other"}), Owner: "owner2"},
+		"noClaim":  {ID: "noClaim", AccessToken: makeTestToken(t, jwt.MapClaims{"sub": "1"})},
+	}}
+	subMgr := NewSubscriptionManager(context.Background(), st, nil, time.Second, nil, ownerClaim)
+	require.NoError(t, subMgr.LoadSubscriptions())
+	for id, want := range map[string]string{"legacy": "owner", "recorded": "owner2", "noClaim": ""} {
+		sub, ok := subMgr.Load(id)
+		require.True(t, ok)
+		require.Equal(t, want, sub.Owner, id)
+	}
 }
 
 func TestSubscriptionOwnerCheck(t *testing.T) {
@@ -78,6 +133,7 @@ func TestSubscriptionOwnerCheck(t *testing.T) {
 	ownerToken := makeTestToken(t, jwt.MapClaims{ownerClaim: "owner", "sub": "1"})
 	otherToken := makeTestToken(t, jwt.MapClaims{ownerClaim: "other", "sub": "1"})
 	missingClaimToken := makeTestToken(t, jwt.MapClaims{"sub": "1"})
+	forgedToken := makeTestTokenWithSecret(t, jwt.MapClaims{ownerClaim: "owner", "sub": "1"}, "other secret")
 
 	var canceledMutex sync.Mutex
 	canceled := make(map[string]bool)
@@ -91,11 +147,11 @@ func TestSubscriptionOwnerCheck(t *testing.T) {
 	}
 
 	st := &memStore{subs: make(map[string]store.Subscription)}
-	subMgr := NewSubscriptionManager(context.Background(), st, nil, time.Second, emit)
+	subMgr := NewSubscriptionManager(context.Background(), st, nil, time.Second, emit, ownerClaim)
 	for _, sub := range []store.Subscription{
-		{ID: devicesID, Type: store.Type_Devices, AccessToken: ownerToken},
-		{ID: deviceSID, Type: store.Type_Device, DeviceID: deviceID, AccessToken: ownerToken},
-		{ID: resourceID, Type: store.Type_Resource, DeviceID: deviceID, Href: href, AccessToken: ownerToken},
+		{ID: devicesID, Type: store.Type_Devices, AccessToken: ownerToken, Owner: "owner"},
+		{ID: deviceSID, Type: store.Type_Device, DeviceID: deviceID, AccessToken: ownerToken, Owner: "owner"},
+		{ID: resourceID, Type: store.Type_Resource, DeviceID: deviceID, Href: href, AccessToken: ownerToken, Owner: "owner"},
 		{ID: noOwnerID, Type: store.Type_Devices, AccessToken: missingClaimToken},
 	} {
 		sub.URL = "https://example.com/events"
@@ -103,7 +159,7 @@ func TestSubscriptionOwnerCheck(t *testing.T) {
 		require.NoError(t, subMgr.Store(context.Background(), sub))
 	}
 
-	rh := NewRequestHandler(nil, nil, subMgr, emit, &destinationPolicy{}, ownerClaim)
+	rh := NewRequestHandler(nil, nil, subMgr, emit, &destinationPolicy{}, hmacValidator{}, ownerClaim)
 	allowAll := func(ctx context.Context, _, _ string) (context.Context, error) { return ctx, nil }
 	router := NewHTTP(rh, allowAll, log.Get())
 
@@ -127,7 +183,8 @@ func TestSubscriptionOwnerCheck(t *testing.T) {
 		{name: "other owner cancels device subscription", method: http.MethodDelete, path: devicePath(deviceID) + deviceSID, token: otherToken, wantCode: http.StatusNotFound, wantExists: deviceSID},
 		{name: "other owner cancels resource subscription", method: http.MethodDelete, path: resourcePath(deviceID, href) + resourceID, token: otherToken, wantCode: http.StatusNotFound, wantExists: resourceID},
 		{name: "token without owner claim", method: http.MethodDelete, path: devicesPath + devicesID, token: missingClaimToken, wantCode: http.StatusUnauthorized, wantExists: devicesID},
-		{name: "stored token without owner claim", method: http.MethodDelete, path: devicesPath + noOwnerID, token: ownerToken, wantCode: http.StatusNotFound, wantExists: noOwnerID},
+		{name: "token with invalid signature", method: http.MethodDelete, path: devicesPath + devicesID, token: forgedToken, wantCode: http.StatusUnauthorized, wantExists: devicesID},
+		{name: "subscription without owner", method: http.MethodDelete, path: devicesPath + noOwnerID, token: ownerToken, wantCode: http.StatusNotFound, wantExists: noOwnerID},
 		{name: "unknown subscription", method: http.MethodGet, path: devicesPath + "10000000-0000-0000-0000-0000000000ff", token: ownerToken, wantCode: http.StatusNotFound},
 		{name: "devices subscription via device path", method: http.MethodDelete, path: devicePath(deviceID) + devicesID, token: ownerToken, wantCode: http.StatusNotFound, wantExists: devicesID},
 		{name: "device subscription via devices path", method: http.MethodGet, path: devicesPath + deviceSID, token: ownerToken, wantCode: http.StatusNotFound},

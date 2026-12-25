@@ -10,7 +10,6 @@ import (
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/events"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-gateway/store"
 	"github.com/plgd-dev/hub/v2/pkg/log"
-	pkgHttp "github.com/plgd-dev/hub/v2/pkg/net/http"
 	"github.com/plgd-dev/kit/v2/codec/json"
 )
 
@@ -27,12 +26,9 @@ func (rh *RequestHandler) makeSubscription(r *http.Request, typ store.Type, vali
 		return res, http.StatusBadRequest, fmt.Errorf("invalid eventsurl(%w)", err)
 	}
 
-	token, err := pkgHttp.GetToken(r.Header.Get("Authorization"))
+	token, owner, err := rh.ownerFromRequest(r)
 	if err != nil {
-		return res, http.StatusUnauthorized, fmt.Errorf("invalid accessToken(%w)", err)
-	}
-	if _, err = ownerFromToken(rh.ownerClaim, token); err != nil {
-		return res, http.StatusUnauthorized, fmt.Errorf("invalid accessToken(%w)", err)
+		return res, http.StatusUnauthorized, err
 	}
 
 	eventTypes := make([]events.EventType, 0, 10)
@@ -54,6 +50,7 @@ func (rh *RequestHandler) makeSubscription(r *http.Request, typ store.Type, vali
 	res.SigningSecret = req.SigningSecret
 	res.Type = typ
 	res.AccessToken = token
+	res.Owner = owner
 
 	return res, http.StatusOK, nil
 }

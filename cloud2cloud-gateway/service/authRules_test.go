@@ -117,7 +117,7 @@ func TestAuthRules(t *testing.T) {
 func TestAuthRulesMatchRouter(t *testing.T) {
 	const deviceID = "00000000-0000-0000-0000-000000000001"
 	resource := "/api/v1/devices/" + deviceID + "/light/1"
-	router := NewHTTP(NewRequestHandler(nil, nil, nil, nil, &destinationPolicy{}, DefaultOwnerClaim), newAuthInterceptor(scopeValidator{}), log.Get())
+	router := NewHTTP(NewRequestHandler(nil, nil, nil, nil, &destinationPolicy{}, scopeValidator{}, DefaultOwnerClaim), newAuthInterceptor(scopeValidator{}), log.Get())
 
 	tests := []struct {
 		name     string

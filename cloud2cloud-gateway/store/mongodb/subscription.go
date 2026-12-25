@@ -63,6 +63,7 @@ type DBSub struct {
 	SigningSecret  string
 	Initialized    bool `bson:"initialized"`
 	AccessToken    string
+	Owner          string `bson:"owner,omitempty"`
 }
 
 func makeDBSub(sub store.Subscription) DBSub {
@@ -79,6 +80,7 @@ func makeDBSub(sub store.Subscription) DBSub {
 		SigningSecret:  sub.SigningSecret,
 		Initialized:    sub.Initialized,
 		AccessToken:    sub.AccessToken,
+		Owner:          sub.Owner,
 	}
 }
 
@@ -263,6 +265,7 @@ func convertToSubscription(sub DBSub) (s store.Subscription) {
 	s.SequenceNumber = sub.SequenceNumber
 	s.SigningSecret = sub.SigningSecret
 	s.AccessToken = sub.AccessToken
+	s.Owner = sub.Owner
 	return
 }
 

@@ -27,6 +27,7 @@ type Subscription struct {
 	SigningSecret  string
 	Initialized    bool // need to send initialize events
 	AccessToken    string
+	Owner          string // owner of the subscription, taken from the verified token of the request that created it
 }
 
 // String returns the subscription without the access token and the signing secret, so it can be logged.

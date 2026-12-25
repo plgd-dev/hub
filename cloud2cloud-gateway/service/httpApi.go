@@ -43,6 +43,7 @@ type RequestHandler struct {
 	subMgr            *SubscriptionManager
 	emitEvent         emitEventFunc
 	destinationPolicy *destinationPolicy
+	validator         pkgHttpJwt.Validator
 	ownerClaim        string
 }
 
@@ -63,6 +64,7 @@ func NewRequestHandler(
 	subMgr *SubscriptionManager,
 	emitEvent emitEventFunc,
 	destinationPolicy *destinationPolicy,
+	validator pkgHttpJwt.Validator,
 	ownerClaim string,
 ) *RequestHandler {
 	return &RequestHandler{
@@ -71,6 +73,7 @@ func NewRequestHandler(
 		subMgr:            subMgr,
 		emitEvent:         emitEvent,
 		destinationPolicy: destinationPolicy,
+		validator:         validator,
 		ownerClaim:        ownerClaim,
 	}
 }
