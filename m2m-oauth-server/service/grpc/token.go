@@ -2,6 +2,7 @@ package grpc
 
 import (
 	"context"
+	"crypto/subtle"
 	"errors"
 	"fmt"
 	"strings"
@@ -203,7 +204,7 @@ func (s *M2MOAuthServiceServer) validateTokenRequest(ctx context.Context, client
 	if err := validateClientAssertionType(clientCfg, tokenReq); err != nil {
 		return err
 	}
-	if err := s.validateClientAssertion(ctx, tokenReq); err != nil {
+	if err := s.validateClientAssertion(ctx, clientCfg, tokenReq); err != nil {
 		return err
 	}
 	if err := validateAudience(clientCfg, tokenReq); err != nil {
@@ -219,7 +220,17 @@ func validateClient(clientCfg *oauthsigner.Client, tokenReq *tokenRequest) error
 	if clientCfg == nil {
 		return fmt.Errorf("client(%v) not found", tokenReq.GetClientId())
 	}
-	if clientCfg.Secret != "" && !clientCfg.JWTPrivateKey.Enabled && clientCfg.Secret != tokenReq.GetClientSecret() {
+	if clientCfg.JWTPrivateKey.Enabled {
+		// the client authenticates with a signed client assertion, which is validated by validateClientAssertion
+		if tokenReq.GetClientAssertion() == "" {
+			return errors.New("client assertion is required")
+		}
+		return nil
+	}
+	if tokenReq.GetClientAssertion() != "" {
+		return errors.New("client assertion is not supported by the client")
+	}
+	if clientCfg.Secret != "" && subtle.ConstantTimeCompare([]byte(clientCfg.Secret), []byte(tokenReq.GetClientSecret())) != 1 {
 		return errors.New("invalid client secret")
 	}
 	return nil
@@ -251,15 +262,18 @@ func validateScopes(clientCfg *oauthsigner.Client, tokenReq *tokenRequest) error
 }
 
 func validateClientAssertionType(clientCfg *oauthsigner.Client, tokenReq *tokenRequest) error {
-	if tokenReq.GetClientAssertionType() != "" && clientCfg.JWTPrivateKey.Enabled && tokenReq.GetClientAssertionType() != uri.ClientAssertionTypeJWT {
+	if clientCfg.JWTPrivateKey.Enabled && tokenReq.GetClientAssertionType() != uri.ClientAssertionTypeJWT {
 		return fmt.Errorf("invalid client assertion type(%v)", tokenReq.GetClientAssertionType())
 	}
 	return nil
 }
 
-func (s *M2MOAuthServiceServer) validateClientAssertion(ctx context.Context, tokenReq *tokenRequest) error {
-	if tokenReq.GetClientAssertion() == "" {
+func (s *M2MOAuthServiceServer) validateClientAssertion(ctx context.Context, clientCfg *oauthsigner.Client, tokenReq *tokenRequest) error {
+	if !clientCfg.JWTPrivateKey.Enabled {
 		return nil
+	}
+	if tokenReq.GetClientAssertion() == "" {
+		return errors.New("client assertion is required")
 	}
 	v, ok := s.signer.GetValidator(tokenReq.GetClientId())
 	if !ok {
@@ -274,6 +288,9 @@ func (s *M2MOAuthServiceServer) validateClientAssertion(ctx context.Context, tok
 	owner, err := claims.GetOwner(s.signer.GetOwnerClaim())
 	if err != nil {
 		return fmt.Errorf("invalid client assertion - claim owner: %w", err)
+	}
+	if owner == "" {
+		return fmt.Errorf("invalid client assertion - claim owner(%v) is not set", s.signer.GetOwnerClaim())
 	}
 	tokenReq.owner = owner
 	sub, err := claims.GetSubject()
