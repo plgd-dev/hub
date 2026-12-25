@@ -1054,6 +1054,7 @@ if [ "${OVERRIDE_FILES}" = "true" ] || [ ! -f "/data/cloud2cloud-connector.yaml"
 cat /configs/cloud2cloud-connector.yaml | yq e "\
   .log.level = \"${LOG_LEVEL}\" |
   .apis.http.address = \"${CLOUD2CLOUD_CONNECTOR_ADDRESS}\" |
+  .apis.http.authorization.ownerClaim = \"${OWNER_CLAIM}\" |
   .apis.http.authorization.audience = \"${SERVICE_OAUTH_AUDIENCE}\" |
   .apis.http.authorization.http.tls.useSystemCAPool = true |
   .apis.http.authorization.authority = \"https://${OAUTH_ENDPOINT}\" |

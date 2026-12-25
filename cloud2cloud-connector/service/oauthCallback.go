@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/google/uuid"
+	pkgGrpc "github.com/plgd-dev/hub/v2/pkg/net/grpc"
 	"github.com/plgd-dev/hub/v2/pkg/security/oauth2"
 )
 
@@ -15,6 +16,15 @@ func (rh *RequestHandler) handleLinkedData(ctx context.Context, data ProvisionCa
 		token, err := rh.provider.Exchange(ctx, authCode)
 		if err != nil {
 			return data, fmt.Errorf("cannot exchange origin cloud authorization code for access token: %w", err)
+		}
+		// the devices of the linked account are registered for the owner of the origin token, which must be
+		// the user who started the linking
+		owner, err := pkgGrpc.ParseOwnerFromJwtToken(rh.ownerClaim, token.AccessToken.String())
+		if err != nil {
+			return data, fmt.Errorf("cannot get owner of origin cloud access token: %w", err)
+		}
+		if owner != data.linkedAccount.UserID {
+			return data, errors.New("origin cloud access token belongs to another user")
 		}
 		data.linkedAccount.Data = data.linkedAccount.Data.SetOrigin(*token)
 		return data, nil

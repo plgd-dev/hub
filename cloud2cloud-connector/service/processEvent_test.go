@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/plgd-dev/go-coap/v3/pkg/cache"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/events"
 	"github.com/stretchr/testify/require"
 )
@@ -92,4 +93,27 @@ func TestVerifyEventSignature(t *testing.T) {
 	require.False(t, verifyEventSignature(testSigningSecret, header, []byte("[{}]")))
 	header.EventSignature = ""
 	require.False(t, verifyEventSignature(testSigningSecret, header, body))
+}
+
+func TestProcessEventDoesNotBindPendingSubscriptionWithInvalidSignature(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	pending := SubscriptionData{subscription: Subscription{
+		Type:            Type_Devices,
+		LinkedAccountID: "victimAccount",
+		LinkedCloudID:   "cloud",
+		SigningSecret:   testSigningSecret,
+		CorrelationID:   "pending",
+	}}
+	rh.subManager.cache.LoadOrStore("pending", cache.NewElement(pending, time.Now().Add(time.Minute), nil))
+
+	r := newTestEventRequest("forged", "bad", bytes.NewBufferString("[]"))
+	r.Header.Set(events.CorrelationIDKey, "pending")
+	w := httptest.NewRecorder()
+	rh.ProcessEvent(w, r)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+
+	// the pending subscription is neither bound nor removed from the cache
+	require.NotNil(t, rh.subManager.cache.Load("pending"))
+	_, ok := rh.store.LoadSubscription("forged")
+	require.False(t, ok)
 }

@@ -29,7 +29,7 @@ func (rh *RequestHandler) notifyLinkedAccount(w http.ResponseWriter, r *http.Req
 	}
 
 	// the subscription is resolved from the headers, so the body of an unknown subscription is never read
-	subData, err := rh.subManager.getSubscriptionData(header.ID, header.CorrelationID)
+	subData, pending, err := rh.subManager.lookupSubscriptionData(header.ID, header.CorrelationID)
 	if err != nil {
 		return http.StatusGone, err
 	}
@@ -37,6 +37,16 @@ func (rh *RequestHandler) notifyLinkedAccount(w http.ResponseWriter, r *http.Req
 	body, statusCode, err := readBody(w, r, rh.maxRequestBodySize)
 	if err != nil {
 		return statusCode, err
+	}
+	if !verifyEventSignature(subData.subscription.SigningSecret, header, body) {
+		return http.StatusBadRequest, errors.New("invalid event signature")
+	}
+	if pending {
+		// the ID of a pending subscription is stored only after its first event is verified
+		subData, err = rh.subManager.bindSubscription(subData, header.ID, header.CorrelationID)
+		if err != nil {
+			return http.StatusGone, err
+		}
 	}
 
 	return rh.subManager.handleEvent(r.Context(), header, subData, body)

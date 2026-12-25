@@ -187,29 +187,34 @@ func cancelSubscription(ctx context.Context, tracerProvider trace.TracerProvider
 	return nil
 }
 
-func (s *SubscriptionManager) getSubscriptionData(subscriptionID, correlationID string) (SubscriptionData, error) {
-	data := s.cache.Load(correlationID)
-	if data != nil {
-		subData := data.Data()
-		subData.subscription.ID = subscriptionID
-		newSubscription, loaded, err := s.store.LoadOrCreateSubscription(subData.subscription)
-		s.cache.Delete(correlationID)
-		if err != nil {
-			return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: %w", correlationID, subscriptionID, err)
-		}
-		if loaded && newSubscription.subscription.ID != subscriptionID {
-			return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: duplicit subscription(CorrelationID %v, ID: %v)",
-				subscriptionID, subscriptionID, newSubscription.subscription.CorrelationID, newSubscription.subscription.ID)
-		}
-		subData.subscription = newSubscription.subscription
-		return subData, nil
+// lookupSubscriptionData returns the data of the subscription without changing any state. pending is true for a
+// subscription that waits for its first event, its ID is bound by bindSubscription after the event is verified.
+func (s *SubscriptionManager) lookupSubscriptionData(subscriptionID, correlationID string) (subData SubscriptionData, pending bool, err error) {
+	if data := s.cache.Load(correlationID); data != nil {
+		return data.Data(), true, nil
 	}
-	newSubscription, ok := s.store.LoadSubscription(subscriptionID)
+	subData, ok := s.store.LoadSubscription(subscriptionID)
 	if !ok {
-		return SubscriptionData{}, fmt.Errorf("cannot load subscription(CorrelationID: %v, ID: %v) from DB: not found",
+		return SubscriptionData{}, false, fmt.Errorf("cannot load subscription(CorrelationID: %v, ID: %v) from DB: not found",
 			correlationID, subscriptionID)
 	}
-	return newSubscription, nil
+	return subData, false, nil
+}
+
+// bindSubscription stores the ID of a pending subscription, received with its first verified event.
+func (s *SubscriptionManager) bindSubscription(subData SubscriptionData, subscriptionID, correlationID string) (SubscriptionData, error) {
+	subData.subscription.ID = subscriptionID
+	newSubscription, loaded, err := s.store.LoadOrCreateSubscription(subData.subscription)
+	s.cache.Delete(correlationID)
+	if err != nil {
+		return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: %w", correlationID, subscriptionID, err)
+	}
+	if loaded && newSubscription.subscription.ID != subscriptionID {
+		return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: duplicit subscription(CorrelationID %v, ID: %v)",
+			correlationID, subscriptionID, newSubscription.subscription.CorrelationID, newSubscription.subscription.ID)
+	}
+	subData.subscription = newSubscription.subscription
+	return subData, nil
 }
 
 func (s *SubscriptionManager) handleEvent(ctx context.Context, header events.EventHeader, subData SubscriptionData, body []byte) (int, error) {
