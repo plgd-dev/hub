@@ -84,6 +84,9 @@ func parsePublishedResources(data io.ReadSeeker, deviceID string) (wkRd, error) 
 	if err := validatePublish(w); err != nil {
 		return wkRd{}, fmt.Errorf("invalid publish request received from device %v: %w", deviceID, err)
 	}
+	if w.DeviceID != deviceID {
+		return wkRd{}, fmt.Errorf("invalid publish request received from device %v: invalid deviceID '%v'", deviceID, w.DeviceID)
+	}
 
 	w = fixTimeToLive(w)
 	for i, link := range w.Links {
