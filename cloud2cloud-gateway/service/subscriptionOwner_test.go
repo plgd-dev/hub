@@ -146,6 +146,12 @@ func TestSubscriptionOwnerCheck(t *testing.T) {
 		return false, nil
 	}
 
+	isCanceled := func(id string) bool {
+		canceledMutex.Lock()
+		defer canceledMutex.Unlock()
+		return canceled[id]
+	}
+
 	st := &memStore{subs: make(map[string]store.Subscription)}
 	subMgr := NewSubscriptionManager(context.Background(), st, nil, time.Second, emit, ownerClaim)
 	for _, sub := range []store.Subscription{
@@ -209,17 +215,13 @@ func TestSubscriptionOwnerCheck(t *testing.T) {
 				require.True(t, st.has(tt.wantExists))
 				_, ok := subMgr.Load(tt.wantExists)
 				require.True(t, ok)
-				canceledMutex.Lock()
-				require.False(t, canceled[tt.wantExists])
-				canceledMutex.Unlock()
+				require.False(t, isCanceled(tt.wantExists))
 			}
 			if tt.wantGone != "" {
 				require.False(t, st.has(tt.wantGone))
 				_, ok := subMgr.Load(tt.wantGone)
 				require.False(t, ok)
-				canceledMutex.Lock()
-				require.True(t, canceled[tt.wantGone])
-				canceledMutex.Unlock()
+				require.True(t, isCanceled(tt.wantGone))
 			}
 		})
 	}

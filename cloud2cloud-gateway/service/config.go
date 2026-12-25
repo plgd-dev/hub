@@ -194,11 +194,28 @@ type DestinationConfig struct {
 	AllowedNetworks []string `yaml:"allowedNetworks" json:"allowedNetworks"`
 }
 
+// normalizePrefix converts an IPv4-mapped IPv6 prefix to the IPv4 prefix, because destination addresses are
+// unmapped before they are checked.
+func normalizePrefix(p netip.Prefix) (netip.Prefix, bool) {
+	addr := p.Addr()
+	if !addr.Is4In6() {
+		return p.Masked(), true
+	}
+	if p.Bits() < 96 {
+		return netip.Prefix{}, false
+	}
+	return netip.PrefixFrom(addr.Unmap(), p.Bits()-96).Masked(), true
+}
+
 func (c *DestinationConfig) parseAllowedNetworks() ([]netip.Prefix, error) {
 	prefixes := make([]netip.Prefix, 0, len(c.AllowedNetworks))
 	for i, n := range c.AllowedNetworks {
 		if p, err := netip.ParsePrefix(n); err == nil {
-			prefixes = append(prefixes, p.Masked())
+			np, ok := normalizePrefix(p)
+			if !ok {
+				return nil, fmt.Errorf("allowedNetworks[%v]('%v'): IPv4-mapped prefix shorter than /96", i, n)
+			}
+			prefixes = append(prefixes, np)
 			continue
 		}
 		ip, err := netip.ParseAddr(n)

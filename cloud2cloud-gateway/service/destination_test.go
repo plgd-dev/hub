@@ -31,6 +31,8 @@ func TestDestinationConfigValidate(t *testing.T) {
 		{name: "cidr and ip", cfg: DestinationConfig{AllowedNetworks: []string{"10.0.0.0/8", "fd00::/8", "127.0.0.1", "::1"}}},
 		{name: "invalid", cfg: DestinationConfig{AllowedNetworks: []string{"10.0.0.0/8", "localhost"}}, wantErr: true},
 		{name: "invalid prefix", cfg: DestinationConfig{AllowedNetworks: []string{"10.0.0.0/33"}}, wantErr: true},
+		{name: "mapped prefix", cfg: DestinationConfig{AllowedNetworks: []string{"::ffff:10.0.0.0/104"}}},
+		{name: "mapped prefix shorter than /96", cfg: DestinationConfig{AllowedNetworks: []string{"::ffff:0:0/80"}}, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -46,7 +48,7 @@ func TestDestinationConfigValidate(t *testing.T) {
 
 func TestDestinationPolicyCheckAddr(t *testing.T) {
 	defaultPolicy := mustDestinationPolicy(t, DestinationConfig{})
-	allowPolicy := mustDestinationPolicy(t, DestinationConfig{AllowedNetworks: []string{"10.1.0.0/16", "127.0.0.1", "fd00::/8"}})
+	allowPolicy := mustDestinationPolicy(t, DestinationConfig{AllowedNetworks: []string{"10.1.0.0/16", "127.0.0.1", "fd00::/8", "::ffff:192.168.1.0/120"}})
 	tests := []struct {
 		name    string
 		policy  *destinationPolicy
@@ -84,6 +86,9 @@ func TestDestinationPolicyCheckAddr(t *testing.T) {
 		{name: "allowed single ip mapped", policy: allowPolicy, addr: "::ffff:127.0.0.1"},
 		{name: "not allowed loopback ip", policy: allowPolicy, addr: "127.0.0.2", wantErr: true},
 		{name: "allowed ipv6 network", policy: allowPolicy, addr: "fd00::1"},
+		{name: "allowed mapped network", policy: allowPolicy, addr: "192.168.1.5"},
+		{name: "allowed mapped network mapped address", policy: allowPolicy, addr: "::ffff:192.168.1.5"},
+		{name: "outside allowed mapped network", policy: allowPolicy, addr: "192.168.2.5", wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

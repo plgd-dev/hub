@@ -1028,6 +1028,12 @@ cat /configs/cloud2cloud-gateway.yaml |
   .clients.subscription.http.destination.allowedNetworks = (strenv(CLOUD2CLOUD_GATEWAY_EVENTS_ALLOWED_NETWORKS) | split(\",\") | map(select(. != \"\")))
 " - > /data/cloud2cloud-gateway.yaml
 fi
+## options added by a newer version are set in an existing configuration, set values are kept
+yq -i e "\
+  (.apis.http.authorization.ownerClaim | select(. == null)) = strenv(OWNER_CLAIM) |
+  (.clients.subscription.http.destination.allowHTTP | select(. == null)) = (strenv(CLOUD2CLOUD_GATEWAY_EVENTS_ALLOW_HTTP) == \"true\") |
+  (.clients.subscription.http.destination.allowedNetworks | select(. == null)) = (strenv(CLOUD2CLOUD_GATEWAY_EVENTS_ALLOWED_NETWORKS) | split(\",\") | map(select(. != \"\")))
+" /data/cloud2cloud-gateway.yaml
 
 echo "starting cloud2cloud-gateway"
 cloud2cloud-gateway --config=/data/cloud2cloud-gateway.yaml >$LOGS_PATH/cloud2cloud-gateway.log 2>&1 &
