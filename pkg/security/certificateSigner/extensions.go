@@ -56,7 +56,7 @@ func getAllowedExtKeyUsages(csr *x509.CertificateRequest) ([]x509.ExtKeyUsage, [
 			}
 		}
 	}
-	if len(extKeyUsage) == 0 {
+	if len(extKeyUsage) == 0 && len(unknownExtKeyUsage) == 0 {
 		extKeyUsage = slices.Clone(defaultExtKeyUsages)
 	}
 	return extKeyUsage, unknownExtKeyUsage, nil

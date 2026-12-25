@@ -183,6 +183,21 @@ func TestSignIgnoresCSRExtensions(t *testing.T) {
 			},
 		},
 		{
+			name: "identity extended key usage only",
+			exts: csrExtensions{
+				extKeyUsage: []asn1.ObjectIdentifier{ExtendedKeyUsage_IDENTITY_CERTIFICATE},
+			},
+			want: want{
+				extKeyUsage: map[string][]x509.ExtKeyUsage{
+					"identity": {x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+				},
+				unknownExtKeyUsage: map[string][]asn1.ObjectIdentifier{
+					"basic":    {ExtendedKeyUsage_IDENTITY_CERTIFICATE},
+					"identity": {ExtendedKeyUsage_IDENTITY_CERTIFICATE},
+				},
+			},
+		},
+		{
 			name: "not allowed extended key usages",
 			exts: csrExtensions{
 				extKeyUsage: []asn1.ObjectIdentifier{oidCodeSigning, oidOCSPSigning, oidAnyExtKeyUsage, oidExtKeyUsageClientAuth},

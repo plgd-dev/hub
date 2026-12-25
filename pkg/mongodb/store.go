@@ -70,11 +70,9 @@ func NewStoreWithCollections(ctx context.Context, cfg *Config, tls *tls.Config, 
 	for collection, indexes := range collections {
 		err = s.EnsureIndex(ctx, collection, indexes...)
 		if err != nil {
+			// the database is kept, it can contain data of a previous version
 			var errs []error
 			errs = append(errs, err)
-			if err = s.client.Database(s.DBName()).Drop(ctx); err != nil {
-				errs = append(errs, fmt.Errorf("failed to drop database: %w", err))
-			}
 			if err = s.client.Disconnect(ctx); err != nil {
 				errs = append(errs, fmt.Errorf("failed to disconnect mongodb client: %w", err))
 			}
