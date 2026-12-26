@@ -105,6 +105,7 @@ func newTestRequestHandler(t *testing.T, administrators ...string) *RequestHandl
 	}
 	return &RequestHandler{
 		ownerClaim:         testOwnerClaim,
+		validator:          hmacOwnerValidator{},
 		administrators:     administratorsMap,
 		maxRequestBodySize: DefaultMaxRequestBodySize,
 		store:              s,
@@ -118,9 +119,10 @@ func newTestRequestHandler(t *testing.T, administrators ...string) *RequestHandl
 
 // newTestRequest creates a request as the auth middleware passes it to the handlers.
 func newTestRequest(t *testing.T, method, target, owner string, body io.Reader, vars map[string]string) *http.Request {
-	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{testOwnerClaim: owner}).SignedString([]byte("key"))
+	token, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{testOwnerClaim: owner}).SignedString([]byte(testOwnerTokenSecret))
 	require.NoError(t, err)
 	r := httptest.NewRequestWithContext(context.Background(), method, target, body)
+	r.Header.Set("Authorization", "bearer "+token)
 	r = r.WithContext(kitNetGrpc.CtxWithToken(r.Context(), token))
 	if vars != nil {
 		r = mux.SetURLVars(r, vars)

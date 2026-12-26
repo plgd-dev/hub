@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -13,9 +14,9 @@ import (
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/uri"
 	"github.com/plgd-dev/hub/v2/pkg/log"
-	"github.com/plgd-dev/hub/v2/pkg/net/grpc"
 	pkgHttp "github.com/plgd-dev/hub/v2/pkg/net/http"
 	pkgHttpJwt "github.com/plgd-dev/hub/v2/pkg/net/http/jwt"
+	pkgJwt "github.com/plgd-dev/hub/v2/pkg/security/jwt"
 	pkgOAuth2 "github.com/plgd-dev/hub/v2/pkg/security/oauth2"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -33,6 +34,7 @@ type ProvisionCacheData struct {
 // RequestHandler handles incoming requests
 type RequestHandler struct {
 	ownerClaim         string
+	validator          pkgHttpJwt.Validator
 	administrators     map[string]struct{}
 	maxRequestBodySize int64
 	provider           *pkgOAuth2.PlgdProvider
@@ -59,6 +61,7 @@ func NewRequestHandler(
 	subManager *SubscriptionManager,
 	store *Store,
 	triggerTask OnTaskTrigger,
+	validator pkgHttpJwt.Validator,
 	tracerProvider trace.TracerProvider,
 ) *RequestHandler {
 	cache := cache.NewCache[string, ProvisionCacheData]()
@@ -73,6 +76,7 @@ func NewRequestHandler(
 	}
 	return &RequestHandler{
 		ownerClaim:         config.Authorization.OwnerClaim,
+		validator:          validator,
 		administrators:     administrators,
 		maxRequestBodySize: config.GetMaxRequestBodySize(),
 		provider:           provider,
@@ -84,11 +88,25 @@ func NewRequestHandler(
 	}
 }
 
-// getOwner returns the owner from the token of the request.
+// getOwner returns the owner from the verified token of the request.
 func (rh *RequestHandler) getOwner(r *http.Request) (string, error) {
-	owner, err := grpc.OwnerFromOutgoingTokenMD(r.Context(), rh.ownerClaim)
+	token, err := pkgHttp.GetToken(r.Header.Get("Authorization"))
 	if err != nil {
 		return "", fmt.Errorf("cannot get owner from Authorization header: %w", err)
+	}
+	if rh.validator == nil {
+		return "", errors.New("cannot get owner from Authorization header: validator is not set")
+	}
+	claims := pkgJwt.Claims{}
+	if err = rh.validator.ParseWithClaims(r.Context(), token, &claims); err != nil {
+		return "", fmt.Errorf("cannot get owner from Authorization header: %w", err)
+	}
+	owner, err := claims.GetOwner(rh.ownerClaim)
+	if err != nil {
+		return "", fmt.Errorf("cannot get owner from Authorization header: %w", err)
+	}
+	if owner == "" {
+		return "", fmt.Errorf("cannot get owner from Authorization header: claim '%v' was not found", rh.ownerClaim)
 	}
 	return owner, nil
 }
