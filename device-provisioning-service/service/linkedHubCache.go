@@ -174,6 +174,18 @@ func (c *LinkedHubCache) getHubs(ctx context.Context, eg *EnrollmentGroup) ([]*L
 	if err != nil {
 		return nil, err
 	}
+	// a hub that is not allowed by the file reference policy is a configuration error, not a failure of the
+	// hub: the enrollment group is not used, so a device is not moved to another hub of the group. Check all hubs
+	// before any linked hub is created, so no created linked hub has to be closed.
+	for _, hubID := range eg.GetHubIds() {
+		hub, ok := hubs[hubID]
+		if !ok {
+			continue
+		}
+		if err := c.fileRefs.CheckHub(hub); err != nil {
+			return nil, fmt.Errorf("cannot create linked hub(id:%v, hubId: %v): %w", hub.GetId(), hub.GetHubId(), err)
+		}
+	}
 	linkedHubs := make([]*LinkedHub, 0, len(hubs))
 	var errs []error
 	for _, hubID := range eg.GetHubIds() {
@@ -181,11 +193,6 @@ func (c *LinkedHubCache) getHubs(ctx context.Context, eg *EnrollmentGroup) ([]*L
 		if !ok {
 			errs = append(errs, fmt.Errorf("cannot create linked hub(hubId: %v): not found", hubID))
 			continue
-		}
-		// a hub that is not allowed by the file reference policy is a configuration error, not a failure of the
-		// hub: the enrollment group is not used, so a device is not moved to another hub of the group
-		if err := c.fileRefs.CheckHub(hub); err != nil {
-			return nil, fmt.Errorf("cannot create linked hub(id:%v, hubId: %v): %w", hub.GetId(), hub.GetHubId(), err)
 		}
 		h, err := NewLinkedHub(ctx, c.expiration, hub, c.fileWatcher, c.logger, c.tracerProvider)
 		if err != nil {
