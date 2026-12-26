@@ -48,7 +48,9 @@ func ConditionResourceHrefFilter(start, n int) []string {
 }
 
 func ConditionJqExpressionFilter(i int) string {
-	return "jq" + strconv.Itoa(i)
+	// a valid jq expression that does not match the content of test resources
+	v := "jq" + strconv.Itoa(i)
+	return "." + v + " == \"" + v + "\""
 }
 
 func ConditionApiAccessToken(i int) string {

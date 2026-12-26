@@ -32,9 +32,10 @@ type ResourceUpdater struct {
 	raConn   *grpcClient.Client
 	raClient raService.ResourceAggregateClient
 	logger   log.Logger
+	jq       jq.Config
 }
 
-func NewResourceUpdater(ctx context.Context, raConfig grpcClient.Config, storage store.Store, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) (*ResourceUpdater, error) {
+func NewResourceUpdater(ctx context.Context, raConfig grpcClient.Config, jqConfig jq.Config, storage store.Store, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) (*ResourceUpdater, error) {
 	raConn, err := grpcClient.New(raConfig, fileWatcher, logger, tracerProvider)
 	if err != nil {
 		return nil, fmt.Errorf("cannot connect to resource aggregate: %w", err)
@@ -46,6 +47,7 @@ func NewResourceUpdater(ctx context.Context, raConfig grpcClient.Config, storage
 		raConn:   raConn,
 		raClient: raService.NewResourceAggregateClient(raConn.GRPC()),
 		logger:   logger,
+		jq:       jqConfig,
 	}
 	return ru, nil
 }
@@ -456,6 +458,22 @@ func decodeContent(content *commands.Content) (interface{}, error) {
 	return nil, fmt.Errorf("cannot decode content: %w", err)
 }
 
+// evalJQCondition evaluates the jq expression with the configured timeout, limited by the remaining budget, and
+// subtracts the time of the evaluation from the budget.
+func (h *ResourceUpdater) evalJQCondition(ctx context.Context, jqe string, v any, budget *time.Duration) (bool, error) {
+	if *budget <= 0 {
+		return false, errors.New("time limit for evaluation of jq expressions of the event exceeded")
+	}
+	timeout := min(h.jq.GetTimeout(), *budget)
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	start := time.Now()
+	defer func() {
+		*budget -= time.Since(start)
+	}()
+	return jq.EvalJQCondition(ctx, jqe, v)
+}
+
 func (h *ResourceUpdater) applyConfigurationsByConditions(ctx context.Context, rc *events.ResourceChanged) error {
 	owner := rc.GetAuditContext().GetOwner()
 	if owner == "" {
@@ -467,14 +485,16 @@ func (h *ResourceUpdater) applyConfigurationsByConditions(ctx context.Context, r
 		return err
 	}
 
+	// the total time of evaluation of jq expressions for the event is limited
+	budget := h.jq.GetEventTimeout()
 	eval := func(condition *pb.Condition) bool {
 		jqe := condition.GetJqExpressionFilter()
 		if jqe == "" {
 			return true
 		}
-		ok, errE := jq.EvalJQCondition(jqe, rcData)
+		ok, errE := h.evalJQCondition(ctx, jqe, rcData, &budget)
 		if errE != nil {
-			h.logger.Error(errE)
+			h.logger.Errorf("cannot evaluate jq expression of condition(%v): %w", condition.GetId(), errE)
 			return false
 		}
 		return ok
@@ -565,26 +585,37 @@ func (h *ResourceUpdater) handleResourceUpdated(ctx context.Context, ev eventbus
 	return nil
 }
 
+func (h *ResourceUpdater) handleEvent(ctx context.Context, ev eventbus.EventUnmarshaler) (err error) {
+	// the handler runs in the goroutine of the event bus client, a panic must not crash the service
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	if ev.EventType() == (&events.ResourceChanged{}).EventType() {
+		if err := h.handleResourceChanged(ctx, ev); err != nil {
+			return fmt.Errorf("cannot handle resource changed event: %w", err)
+		}
+		return nil
+	}
+	if ev.EventType() == (&events.ResourceUpdated{}).EventType() {
+		if err := h.handleResourceUpdated(ctx, ev); err != nil {
+			return fmt.Errorf("cannot handle resource updated event: %w", err)
+		}
+		return nil
+	}
+	return fmt.Errorf("unexpected event type: %v", ev.EventType())
+}
+
 func (h *ResourceUpdater) Handle(ctx context.Context, iter eventbus.Iter) error {
 	for {
 		ev, ok := iter.Next(ctx)
 		if !ok {
 			return iter.Err()
 		}
-		if ev.EventType() == (&events.ResourceChanged{}).EventType() {
-			if err := h.handleResourceChanged(ctx, ev); err != nil {
-				h.logger.Errorf("cannot handle resource changed event: %w", err)
-			}
-			continue
+		if err := h.handleEvent(ctx, ev); err != nil {
+			h.logger.Errorf("%w", err)
 		}
-		if ev.EventType() == (&events.ResourceUpdated{}).EventType() {
-			if err := h.handleResourceUpdated(ctx, ev); err != nil {
-				h.logger.Errorf("cannot handle resource updated event: %w", err)
-			}
-			continue
-		}
-
-		h.logger.Errorf("unexpected event type: %v", ev.EventType())
 	}
 }
 

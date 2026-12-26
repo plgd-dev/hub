@@ -1,68 +1,72 @@
 package jq
 
 import (
+	"context"
 	"fmt"
-	"math"
-	"math/big"
-	"reflect"
 
 	"github.com/itchyny/gojq"
 )
 
-func EvalJQCondition(jq string, v any) (bool, error) {
+// MaxExpressionLength is the maximal length in bytes of a jq expression accepted by Validate.
+const MaxExpressionLength = 4096
+
+// Validate checks that the jq expression is not too long and that it can be parsed and compiled.
+//
+// The length is checked only when a condition is created or updated; a stored expression is evaluated regardless
+// of its length, the evaluation is bounded by its deadline.
+func Validate(jq string) error {
+	if len(jq) > MaxExpressionLength {
+		return fmt.Errorf("jq query is too long (%v bytes > %v bytes)", len(jq), MaxExpressionLength)
+	}
+	_, err := compile(jq)
+	return err
+}
+
+func compile(jq string) (*gojq.Code, error) {
 	q, err := gojq.Parse(jq)
 	if err != nil {
-		return false, fmt.Errorf("cannot parse jq query(%v): %w", jq, err)
+		return nil, fmt.Errorf("cannot parse jq query(%v): %w", jq, err)
 	}
-	iter := q.Run(normalizeNumbers(v))
+	code, err := gojq.Compile(q)
+	if err != nil {
+		return nil, fmt.Errorf("cannot compile jq query(%v): %w", jq, err)
+	}
+	return code, nil
+}
+
+// EvalJQCondition evaluates the jq expression on the value and returns its first result, which must be a boolean.
+//
+// The evaluation is stopped when the context is done, so callers should set a deadline. The value is converted
+// to the types supported by gojq and an error is returned for a value that cannot be converted.
+func EvalJQCondition(ctx context.Context, jq string, v any) (result bool, err error) {
+	defer func() {
+		// gojq panics on values of unsupported types, the evaluation must not crash the service
+		if r := recover(); r != nil {
+			result = false
+			err = fmt.Errorf("jq query(%v) panicked: %v", jq, r)
+		}
+	}()
+	if err = ctx.Err(); err != nil {
+		return false, err
+	}
+	code, err := compile(jq)
+	if err != nil {
+		return false, err
+	}
+	input, err := normalizeContext(ctx, v)
+	if err != nil {
+		return false, fmt.Errorf("invalid input of jq query(%v): %w", jq, err)
+	}
+	iter := code.RunWithContext(ctx, input)
 	val, ok := iter.Next()
 	if !ok {
 		return false, fmt.Errorf("jq query(%v) returned no result", jq)
 	}
-	if result, ok := val.(bool); ok {
-		return result, nil
+	if errV, ok := val.(error); ok {
+		return false, fmt.Errorf("jq query(%v) failed: %w", jq, errV)
+	}
+	if b, ok := val.(bool); ok {
+		return b, nil
 	}
 	return false, fmt.Errorf("invalid jq result: %v", val)
-}
-
-// normalizeNumbers converts the numbers of a decoded value to the types gojq
-// treats as numbers (int, float64 and *big.Int); gojq does not normalize its
-// input since v0.12.18. Maps and slices are copied.
-func normalizeNumbers(v any) any {
-	switch v := v.(type) {
-	case map[string]any:
-		m := make(map[string]any, len(v))
-		for k, e := range v {
-			m[k] = normalizeNumbers(e)
-		}
-		return m
-	case []any:
-		s := make([]any, len(v))
-		for i, e := range v {
-			s[i] = normalizeNumbers(e)
-		}
-		return s
-	case int8, int16, int32, int64:
-		return normalizeInt(reflect.ValueOf(v).Int())
-	case uint, uint8, uint16, uint32, uint64:
-		return normalizeUint(reflect.ValueOf(v).Uint())
-	case float32:
-		return float64(v)
-	default:
-		return v
-	}
-}
-
-func normalizeInt(v int64) any {
-	if v < math.MinInt || v > math.MaxInt {
-		return big.NewInt(v)
-	}
-	return int(v)
-}
-
-func normalizeUint(v uint64) any {
-	if v > math.MaxInt {
-		return new(big.Int).SetUint64(v)
-	}
-	return int(v)
 }
