@@ -277,6 +277,22 @@ func TestEvalJQConditionLimits(t *testing.T) {
 	}
 }
 
+func TestEvalJQConditionStoredLongExpression(t *testing.T) {
+	// an expression stored before the length was limited is still evaluated
+	expr := `.a == "` + strings.Repeat("a", jq.MaxExpressionLength) + `"`
+	require.Error(t, jq.Validate(expr))
+	ok, err := jq.EvalJQCondition(context.Background(), expr, map[string]any{"a": strings.Repeat("a", jq.MaxExpressionLength)})
+	require.NoError(t, err)
+	require.True(t, ok)
+}
+
+func TestEvalJQConditionContextDone(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := jq.EvalJQCondition(ctx, `.a == 1`, map[string]any{"a": 1})
+	require.ErrorIs(t, err, context.Canceled)
+}
+
 func TestValidate(t *testing.T) {
 	tests := []struct {
 		name    string

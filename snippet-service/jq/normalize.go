@@ -1,6 +1,7 @@
 package jq
 
 import (
+	"context"
 	"encoding/base64"
 	"fmt"
 	"math"
@@ -18,15 +19,39 @@ import (
 // are encoded to base64 and times to RFC 3339 strings in UTC. Other types return an error.
 // The input is not modified.
 func normalize(v any) (any, error) {
+	return normalizeContext(context.Background(), v)
+}
+
+// normalizeCheckInterval is the number of values normalized between the checks of the context.
+const normalizeCheckInterval = 1024
+
+type normalizer struct {
+	ctx   context.Context
+	count int
+}
+
+// normalizeContext is normalize that stops with the error of the context when the context is done.
+func normalizeContext(ctx context.Context, v any) (any, error) {
+	n := normalizer{ctx: ctx}
+	return n.normalize(v)
+}
+
+func (n *normalizer) normalize(v any) (any, error) {
+	n.count++
+	if n.count%normalizeCheckInterval == 0 {
+		if err := n.ctx.Err(); err != nil {
+			return nil, err
+		}
+	}
 	switch v := v.(type) {
 	case nil, bool, string, int, float64:
 		return v, nil
 	case map[string]any:
-		return normalizeStringMap(v)
+		return n.normalizeStringMap(v)
 	case map[any]any:
-		return normalizeMap(v)
+		return n.normalizeMap(v)
 	case []any:
-		return normalizeSlice(v)
+		return n.normalizeSlice(v)
 	case int8, int16, int32, int64:
 		return normalizeInt(reflect.ValueOf(v).Int()), nil
 	case uint, uint8, uint16, uint32, uint64:
@@ -46,31 +71,31 @@ func normalize(v any) (any, error) {
 	}
 }
 
-func normalizeStringMap(v map[string]any) (map[string]any, error) {
+func (n *normalizer) normalizeStringMap(v map[string]any) (map[string]any, error) {
 	m := make(map[string]any, len(v))
 	for k, e := range v {
-		n, err := normalize(e)
+		ne, err := n.normalize(e)
 		if err != nil {
 			return nil, fmt.Errorf("[%q]: %w", k, err)
 		}
-		m[k] = n
+		m[k] = ne
 	}
 	return m, nil
 }
 
-func normalizeSlice(v []any) ([]any, error) {
+func (n *normalizer) normalizeSlice(v []any) ([]any, error) {
 	s := make([]any, len(v))
 	for i, e := range v {
-		n, err := normalize(e)
+		ne, err := n.normalize(e)
 		if err != nil {
 			return nil, fmt.Errorf("[%v]: %w", i, err)
 		}
-		s[i] = n
+		s[i] = ne
 	}
 	return s, nil
 }
 
-func normalizeMap(v map[any]any) (map[string]any, error) {
+func (n *normalizer) normalizeMap(v map[any]any) (map[string]any, error) {
 	m := make(map[string]any, len(v))
 	for k, e := range v {
 		key, err := normalizeKey(k)
@@ -80,11 +105,11 @@ func normalizeMap(v map[any]any) (map[string]any, error) {
 		if _, ok := m[key]; ok {
 			return nil, fmt.Errorf("duplicate key %q", key)
 		}
-		n, err := normalize(e)
+		ne, err := n.normalize(e)
 		if err != nil {
 			return nil, fmt.Errorf("[%q]: %w", key, err)
 		}
-		m[key] = n
+		m[key] = ne
 	}
 	return m, nil
 }

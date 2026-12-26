@@ -7,19 +7,22 @@ import (
 	"github.com/itchyny/gojq"
 )
 
-// MaxExpressionLength is the maximal length of a jq expression accepted by Validate.
+// MaxExpressionLength is the maximal length in bytes of a jq expression accepted by Validate.
 const MaxExpressionLength = 4096
 
 // Validate checks that the jq expression is not too long and that it can be parsed and compiled.
+//
+// The length is checked only when a condition is created or updated; a stored expression is evaluated regardless
+// of its length, the evaluation is bounded by its deadline.
 func Validate(jq string) error {
+	if len(jq) > MaxExpressionLength {
+		return fmt.Errorf("jq query is too long (%v bytes > %v bytes)", len(jq), MaxExpressionLength)
+	}
 	_, err := compile(jq)
 	return err
 }
 
 func compile(jq string) (*gojq.Code, error) {
-	if len(jq) > MaxExpressionLength {
-		return nil, fmt.Errorf("jq query is too long (%v > %v)", len(jq), MaxExpressionLength)
-	}
 	q, err := gojq.Parse(jq)
 	if err != nil {
 		return nil, fmt.Errorf("cannot parse jq query(%v): %w", jq, err)
@@ -43,11 +46,14 @@ func EvalJQCondition(ctx context.Context, jq string, v any) (result bool, err er
 			err = fmt.Errorf("jq query(%v) panicked: %v", jq, r)
 		}
 	}()
+	if err = ctx.Err(); err != nil {
+		return false, err
+	}
 	code, err := compile(jq)
 	if err != nil {
 		return false, err
 	}
-	input, err := normalize(v)
+	input, err := normalizeContext(ctx, v)
 	if err != nil {
 		return false, fmt.Errorf("invalid input of jq query(%v): %w", jq, err)
 	}

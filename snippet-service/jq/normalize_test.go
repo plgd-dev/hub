@@ -87,3 +87,18 @@ func TestNormalize(t *testing.T) {
 		})
 	}
 }
+
+func TestNormalizeContextDone(t *testing.T) {
+	in := make([]any, 4*normalizeCheckInterval)
+	for i := range in {
+		in[i] = map[any]any{1: i}
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := normalizeContext(ctx, in)
+	require.ErrorIs(t, err, context.Canceled)
+
+	out, err := normalizeContext(context.Background(), in)
+	require.NoError(t, err)
+	require.Len(t, out, len(in))
+}
