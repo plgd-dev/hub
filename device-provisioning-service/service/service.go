@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -137,9 +136,12 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 	}
 	closer.AddFunc(closeStore)
 
+	fileRefs, err := NewFileReferenceAllowlist(config.EnrollmentGroups)
+	if err != nil {
+		closer.Execute()
+		return nil, fmt.Errorf("cannot create file reference allowlist: %w", err)
+	}
 	storePreConfiguredEnrollmentGroups(ctx, config, store)
-
-	fileRefs := NewFileReferenceAllowlist(config.EnrollmentGroups)
 	enrollmentGroupsCache := NewEnrollmentGroupsCache(ctx, config.Clients.Storage.CacheExpiration, store, fileRefs, logger)
 	closer.AddFunc(enrollmentGroupsCache.Close)
 	enrollmentGroupsRunner := periodic.New(ctx.Done(), config.Clients.Storage.CacheExpiration/2)
@@ -218,7 +220,7 @@ func (RequestHandle) DefaultHandler(_ context.Context, req *mux.Message, _ *Sess
 
 const clientKey = "client"
 
-func (server *Service) getVerifiedChain(ctx context.Context, conn net.Conn) (verifiedChains [][]*x509.Certificate) {
+func (server *Service) getVerifiedPeer(ctx context.Context, conn net.Conn) *VerifiedPeer {
 	var certRaw []byte
 	switch tlsCon := conn.(type) {
 	case *tls.Conn:
@@ -247,16 +249,16 @@ func (server *Service) getVerifiedChain(ctx context.Context, conn net.Conn) (ver
 		server.logger.With(remoterAddr, conn.RemoteAddr().String()).Debugf("cannot get verified chain: peer certificates are empty")
 		return nil
 	}
-	if chains := loadVerifiedChains(server.authHandler.GetChainsCache(), certRaw); chains != nil {
-		return chains
+	if peer := loadVerifiedPeer(server.authHandler.GetChainsCache(), certRaw); peer != nil {
+		return peer
 	}
 	server.logger.With(remoterAddr, conn.RemoteAddr().String()).Debugf("cannot get verified chain: it is not set")
 	return nil
 }
 
 func (server *Service) coapConnOnNew(coapConn mux.Conn) {
-	verifiedChains := server.getVerifiedChain(server.ctx, coapConn.NetConn())
-	session := newSession(server, coapConn, verifiedChains)
+	verifiedPeer := server.getVerifiedPeer(server.ctx, coapConn.NetConn())
+	session := newSession(server, coapConn, verifiedPeer)
 	coapConn.SetContextValue(clientKey, session)
 	coapConn.AddOnClose(func() {
 		session.OnClose()

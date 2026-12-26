@@ -65,6 +65,42 @@ func newTestEnrollmentGroup(id, owner string, ca *x509.Certificate) *EnrollmentG
 	}
 }
 
+func groupIDs(groups []*EnrollmentGroup) []string {
+	ids := make([]string, 0, len(groups))
+	for _, g := range groups {
+		ids = append(ids, g.GetId())
+	}
+	return ids
+}
+
+func TestSelectEnrollmentGroupOnlyVerified(t *testing.T) {
+	root := newTestCert(t, "root", true, nil)
+	intermediate := newTestCert(t, "intermediate", true, &root)
+	device := newTestCert(t, "device", false, &intermediate)
+	chains := [][]*x509.Certificate{{device.cert, intermediate.cert, root.cert}}
+	byRoot := newTestEnrollmentGroup("b-root", "owner", root.cert)
+	byIntermediate := newTestEnrollmentGroup("a-intermediate", "owner", intermediate.cert)
+	groups := []*EnrollmentGroup{byRoot, byIntermediate}
+
+	// only the group of the root verified the device certificate (e.g. an expired certificate is enabled only by it)
+	got, ok, err := selectEnrollmentGroup(chains, groups, []string{byRoot.GetId()})
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, byRoot.GetId(), got.GetId())
+
+	// no group verified the device certificate
+	got, ok, err = selectEnrollmentGroup(chains, groups, nil)
+	require.NoError(t, err)
+	require.False(t, ok)
+	require.Nil(t, got)
+
+	// a matching group of another owner is a conflict even if it did not verify the device certificate
+	other := newTestEnrollmentGroup("c-other", "other", intermediate.cert)
+	_, ok, err = selectEnrollmentGroup(chains, []*EnrollmentGroup{byRoot, other}, []string{byRoot.GetId()})
+	require.Error(t, err)
+	require.False(t, ok)
+}
+
 func TestSelectEnrollmentGroup(t *testing.T) {
 	root := newTestCert(t, "root", true, nil)
 	intermediate := newTestCert(t, "intermediate", true, &root)
@@ -138,7 +174,7 @@ func TestSelectEnrollmentGroup(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			for range 10 {
-				got, ok, err := selectEnrollmentGroup(tt.chains, tt.groups)
+				got, ok, err := selectEnrollmentGroup(tt.chains, tt.groups, groupIDs(tt.groups))
 				if tt.wantErr {
 					require.Error(t, err)
 					require.False(t, ok)
@@ -155,6 +191,56 @@ func TestSelectEnrollmentGroup(t *testing.T) {
 				require.Equal(t, tt.wantID, got.GetId())
 			}
 		})
+	}
+}
+
+// crossCertificate issues a certificate for the subject and the key of the certificate by another issuer.
+func crossCertificate(t *testing.T, c testCert, issuer testCert) *x509.Certificate {
+	t.Helper()
+	tmpl := *c.cert
+	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
+	require.NoError(t, err)
+	tmpl.SerialNumber = serial
+	raw, err := x509.CreateCertificate(rand.Reader, &tmpl, issuer.cert, &c.key.PublicKey, issuer.key)
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(raw)
+	require.NoError(t, err)
+	return cert
+}
+
+func TestSelectEnrollmentGroupOverAllChains(t *testing.T) {
+	root := newTestCert(t, "root", true, nil)
+	otherRoot := newTestCert(t, "otherRoot", true, nil)
+	intermediate := newTestCert(t, "intermediate", true, &root)
+	device := newTestCert(t, "device", false, &intermediate)
+	// the intermediate CA is cross-certified by another root: the device has two verified chains
+	crossIntermediate := crossCertificate(t, intermediate, otherRoot)
+	chain1 := []*x509.Certificate{device.cert, intermediate.cert, root.cert}
+	chain2 := []*x509.Certificate{device.cert, crossIntermediate, otherRoot.cert}
+
+	byRoot := newTestEnrollmentGroup("b-root", "owner", root.cert)
+	byOtherRoot := newTestEnrollmentGroup("a-other-root", "owner", otherRoot.cert)
+	byIntermediate := newTestEnrollmentGroup("c-intermediate", "owner", intermediate.cert)
+	otherOwner := newTestEnrollmentGroup("d-other-owner", "other", otherRoot.cert)
+	groups := []*EnrollmentGroup{byRoot, byOtherRoot}
+
+	// equally specific groups of one owner in different chains: the lowest ID regardless of the order of chains
+	for _, chains := range [][][]*x509.Certificate{{chain1, chain2}, {chain2, chain1}} {
+		got, ok, err := selectEnrollmentGroup(chains, groups, groupIDs(groups))
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, byOtherRoot.GetId(), got.GetId())
+
+		// the most specific group in any chain
+		got, ok, err = selectEnrollmentGroup(chains, append([]*EnrollmentGroup{byIntermediate}, groups...), groupIDs(append([]*EnrollmentGroup{byIntermediate}, groups...)))
+		require.NoError(t, err)
+		require.True(t, ok)
+		require.Equal(t, byIntermediate.GetId(), got.GetId())
+
+		// a group of another owner in another chain is a conflict
+		_, ok, err = selectEnrollmentGroup(chains, []*EnrollmentGroup{byRoot, otherOwner}, groupIDs([]*EnrollmentGroup{byRoot, otherOwner}))
+		require.Error(t, err)
+		require.False(t, ok)
 	}
 }
 

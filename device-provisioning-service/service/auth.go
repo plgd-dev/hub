@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"slices"
 	"time"
 
 	"github.com/plgd-dev/go-coap/v3/pkg/cache"
@@ -21,25 +22,48 @@ type AuthHandler interface {
 	GetChainsCache() *ChainsCache
 }
 
-// ChainsCache stores verified certificate chains by the SHA-256 digest of the peer certificate.
-type ChainsCache = cache.Cache[[sha256.Size]byte, [][]*x509.Certificate]
+// VerifiedPeer contains the verified certificate chains of a device and the IDs of the enrollment groups whose trust
+// configuration verified the device certificate.
+type VerifiedPeer struct {
+	Chains   [][]*x509.Certificate
+	GroupIDs []string
+}
+
+// ChainsCache stores the verified peers by the SHA-256 digest of the peer certificate.
+type ChainsCache = cache.Cache[[sha256.Size]byte, *VerifiedPeer]
 
 func chainsCacheKey(certRaw []byte) [sha256.Size]byte {
 	return sha256.Sum256(certRaw)
 }
 
-// loadVerifiedChains returns the verified chains stored for the peer certificate.
+// loadVerifiedPeer returns the verified peer stored for the peer certificate.
 // The stored leaf certificate must be equal to the peer certificate.
-func loadVerifiedChains(c *ChainsCache, certRaw []byte) [][]*x509.Certificate {
+func loadVerifiedPeer(c *ChainsCache, certRaw []byte) *VerifiedPeer {
 	v := c.Load(chainsCacheKey(certRaw))
 	if v == nil {
 		return nil
 	}
-	chains := v.Data()
-	if len(chains) == 0 || len(chains[0]) == 0 || !bytes.Equal(chains[0][0].Raw, certRaw) {
+	peer := v.Data()
+	if peer == nil || len(peer.Chains) == 0 || len(peer.Chains[0]) == 0 || !bytes.Equal(peer.Chains[0][0].Raw, certRaw) {
 		return nil
 	}
-	return chains
+	return peer
+}
+
+func equalChains(a, b []*x509.Certificate) bool {
+	return slices.EqualFunc(a, b, func(x, y *x509.Certificate) bool {
+		return x.Equal(y)
+	})
+}
+
+// appendChains appends the chains that are not in the list yet.
+func appendChains(list, chains [][]*x509.Certificate) [][]*x509.Certificate {
+	for _, chain := range chains {
+		if !slices.ContainsFunc(list, func(c []*x509.Certificate) bool { return equalChains(c, chain) }) {
+			list = append(list, chain)
+		}
+	}
+	return list
 }
 
 func verifyChain(certificates, certificatesAuthority []*x509.Certificate, currentTime time.Time) ([][]*x509.Certificate, error) {
@@ -71,7 +95,7 @@ type DefaultAuthHandler struct {
 }
 
 func MakeDefaultAuthHandler(config Config, enrollmentGroupsCache *EnrollmentGroupsCache) DefaultAuthHandler {
-	chainsCache := cache.NewCache[[sha256.Size]byte, [][]*x509.Certificate]()
+	chainsCache := cache.NewCache[[sha256.Size]byte, *VerifiedPeer]()
 	return DefaultAuthHandler{
 		config:                config,
 		chainsCache:           chainsCache,
@@ -92,14 +116,19 @@ func (d DefaultAuthHandler) VerifyPeerCertificate(rawCerts [][]byte, _ [][]*x509
 			return pkgX509.NewError(nil, err)
 		}
 		certs = append(certs, cert)
-		issuerNames = append(issuerNames, cert.Issuer.CommonName)
+		if !slices.Contains(issuerNames, cert.Issuer.CommonName) {
+			issuerNames = append(issuerNames, cert.Issuer.CommonName)
+		}
 	}
 	if len(certs) == 0 {
 		return pkgX509.NewError(nil, errors.New("empty certificates"))
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), d.config.APIs.COAP.InactivityMonitor.Timeout)
 	defer cancel()
-	success := false
+	// the chains verified by the trust configurations of all candidate enrollment groups are collected, so the
+	// selection of the enrollment group sees the groups of all owners that the certificate chains to
+	var verifiedChains [][]*x509.Certificate
+	var verifiedGroupIDs []string
 	err := d.enrollmentGroupsCache.GetEnrollmentGroupsByIssuerNames(ctx, issuerNames, func(g *EnrollmentGroup) bool {
 		currentTime := time.Now()
 		if g.GetAttestationMechanism().GetX509().GetExpiredCertificateEnabled() {
@@ -107,22 +136,22 @@ func (d DefaultAuthHandler) VerifyPeerCertificate(rawCerts [][]byte, _ [][]*x509
 		}
 		chains, err := verifyChain(certs, g.AttestationMechanismX509CertificateChain, currentTime)
 		if err == nil {
-			el, loaded := d.chainsCache.LoadOrStore(chainsCacheKey(certs[0].Raw), cache.NewElement(chains, time.Now().Add(d.config.APIs.COAP.InactivityMonitor.Timeout), nil))
-			if loaded {
-				el.ValidUntil.Store(time.Now().Add(d.config.APIs.COAP.InactivityMonitor.Timeout / 2))
+			verifiedChains = appendChains(verifiedChains, chains)
+			if !slices.Contains(verifiedGroupIDs, g.GetId()) {
+				verifiedGroupIDs = append(verifiedGroupIDs, g.GetId())
 			}
-			success = true
-			return false
 		}
 		return true
 	})
 	if err != nil {
 		return pkgX509.NewError([][]*x509.Certificate{certs}, err)
 	}
-	if success {
-		return nil
+	if len(verifiedChains) == 0 {
+		return pkgX509.NewError([][]*x509.Certificate{certs}, errors.New("untrusted certificate"))
 	}
-	return pkgX509.NewError([][]*x509.Certificate{certs}, errors.New("untrusted certificate"))
+	peer := &VerifiedPeer{Chains: verifiedChains, GroupIDs: verifiedGroupIDs}
+	d.chainsCache.Store(chainsCacheKey(certs[0].Raw), cache.NewElement(peer, time.Now().Add(d.config.APIs.COAP.InactivityMonitor.Timeout), nil))
+	return nil
 }
 
 func (d DefaultAuthHandler) VerifyConnection(tls.ConnectionState) error {

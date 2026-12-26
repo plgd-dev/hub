@@ -10,6 +10,7 @@ import (
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/pb"
 	"github.com/plgd-dev/hub/v2/pkg/config/property/urischeme"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 )
 
 func TestFileReferenceAllowlist(t *testing.T) {
@@ -49,26 +50,53 @@ func TestFileReferenceAllowlist(t *testing.T) {
 	require.Len(t, hubs, 1)
 	hub := hubs[0]
 
-	a := NewFileReferenceAllowlist(EnrollmentGroups{egCfg})
+	a, err := NewFileReferenceAllowlist(EnrollmentGroups{egCfg})
+	require.NoError(t, err)
 
 	// records from the configuration file
-	require.NoError(t, a.Check(eg.GetId(), eg.FileReferences()))
-	require.NoError(t, a.Check(hub.GetId(), hub.FileReferences()))
+	require.NoError(t, a.CheckEnrollmentGroup(eg))
+	require.NoError(t, a.CheckHub(hub))
 
 	// records with inline data only
-	require.NoError(t, a.Check(uuid.NewString(), nil))
+	require.NoError(t, a.CheckEnrollmentGroup(&pb.EnrollmentGroup{Id: uuid.NewString(), Owner: "owner"}))
 
 	// the same files in a record that is not in the configuration file
-	require.Error(t, a.Check(uuid.NewString(), eg.FileReferences()))
-	require.Error(t, a.Check(uuid.NewString(), hub.FileReferences()))
+	otherEg := proto.Clone(eg).(*pb.EnrollmentGroup)
+	otherEg.Id = uuid.NewString()
+	require.Error(t, a.CheckEnrollmentGroup(otherEg))
+	otherHub := proto.Clone(hub).(*pb.Hub)
+	otherHub.Id = uuid.NewString()
+	require.Error(t, a.CheckHub(otherHub))
+
+	// the same record ID and files of another owner
+	otherEg = proto.Clone(eg).(*pb.EnrollmentGroup)
+	otherEg.Owner = "other"
+	require.Error(t, a.CheckEnrollmentGroup(otherEg))
+	otherHub = proto.Clone(hub).(*pb.Hub)
+	otherHub.Owner = "other"
+	require.Error(t, a.CheckHub(otherHub))
+
+	// a hub with the ID of the enrollment group and vice versa: separate record types
+	otherHub = proto.Clone(hub).(*pb.Hub)
+	otherHub.Id = eg.GetId()
+	require.Error(t, a.CheckHub(otherHub))
+	otherEg = proto.Clone(eg).(*pb.EnrollmentGroup)
+	otherEg.Id = hub.GetId()
+	require.Error(t, a.CheckEnrollmentGroup(otherEg))
+
+	// a configured path in another field of the record
+	otherEg = proto.Clone(eg).(*pb.EnrollmentGroup)
+	otherEg.AttestationMechanism.X509.CertificateChain = pskFile
+	require.Error(t, a.CheckEnrollmentGroup(otherEg))
 
 	// another file in a pre-configured record
 	eg.PreSharedKey = otherFile
-	require.Error(t, a.Check(eg.GetId(), eg.FileReferences()))
+	require.Error(t, a.CheckEnrollmentGroup(eg))
 	hub.Authorization.Provider.ClientSecret = otherFile
-	require.Error(t, a.Check(hub.GetId(), hub.FileReferences()))
+	require.Error(t, a.CheckHub(hub))
 
-	// files of the pre-configured enrollment group are not allowed for its hub and vice versa
-	require.Error(t, a.Check(hub.GetId(), []pb.FileReference{{Field: "preSharedKey", Path: pskFile}}))
-	require.Error(t, a.Check(eg.GetId(), []pb.FileReference{{Field: "clientSecret", Path: secretFile}}))
+	// a pre-configured enrollment group that cannot be converted: the allowlist is not created
+	require.NoError(t, os.Remove(pskFile))
+	_, err = NewFileReferenceAllowlist(EnrollmentGroups{egCfg})
+	require.Error(t, err)
 }

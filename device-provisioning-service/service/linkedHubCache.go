@@ -182,9 +182,10 @@ func (c *LinkedHubCache) getHubs(ctx context.Context, eg *EnrollmentGroup) ([]*L
 			errs = append(errs, fmt.Errorf("cannot create linked hub(hubId: %v): not found", hubID))
 			continue
 		}
-		if err := c.fileRefs.Check(hub.GetId(), hub.FileReferences()); err != nil {
-			errs = append(errs, fmt.Errorf("cannot create linked hub(id:%v, hubId: %v): %w", hub.GetId(), hub.GetHubId(), err))
-			continue
+		// a hub that is not allowed by the file reference policy is a configuration error, not a failure of the
+		// hub: the enrollment group is not used, so a device is not moved to another hub of the group
+		if err := c.fileRefs.CheckHub(hub); err != nil {
+			return nil, fmt.Errorf("cannot create linked hub(id:%v, hubId: %v): %w", hub.GetId(), hub.GetHubId(), err)
 		}
 		h, err := NewLinkedHub(ctx, c.expiration, hub, c.fileWatcher, c.logger, c.tracerProvider)
 		if err != nil {

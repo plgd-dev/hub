@@ -491,7 +491,9 @@ func TestProvisioningWithDeletedEnrollmentGroup(t *testing.T) {
 	count, err = store.DeleteHubs(ctx, test.DPSOwner, &pb.GetHubsRequest{})
 	require.NoError(t, err)
 	require.Equal(t, int64(1), count)
-	ah := newTestRequestHandlerWithAuthCounter(t, dpsCfg, service.NewEnrollmentGroupsCache(ctx, time.Minute, store, service.NewFileReferenceAllowlist(dpsCfg.EnrollmentGroups), log.Get()), func(verifyCertificateCount, _ uint64) bool {
+	fileRefs, err := service.NewFileReferenceAllowlist(dpsCfg.EnrollmentGroups)
+	require.NoError(t, err)
+	ah := newTestRequestHandlerWithAuthCounter(t, dpsCfg, service.NewEnrollmentGroupsCache(ctx, time.Minute, store, fileRefs, log.Get()), func(verifyCertificateCount, _ uint64) bool {
 		// verification of certificates was tried multiple times
 		return verifyCertificateCount < 2
 	}, func(_, verifyConnectionCount uint64) bool {

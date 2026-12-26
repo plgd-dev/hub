@@ -7,49 +7,66 @@ import (
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/pb"
 )
 
-// FileReferenceAllowlist contains the file paths that the service configuration sets
-// for the pre-configured enrollment groups and hubs, by record ID.
+type fileReferenceRecordKind int
+
+const (
+	fileReferenceEnrollmentGroup fileReferenceRecordKind = iota
+	fileReferenceHub
+)
+
+// fileReferenceRecord identifies a pre-configured record: enrollment groups and hubs are separate record types,
+// so a grant of one record type does not apply to a record of the other type with the same ID.
+type fileReferenceRecord struct {
+	kind  fileReferenceRecordKind
+	owner string
+	id    string
+}
+
+// FileReferenceAllowlist contains the file paths that the service configuration sets for the fields of the
+// pre-configured enrollment groups and hubs.
 //
 // Records created or updated through the API carry their data inline (data: URIs).
-// A file path in a stored record is read only when the configuration file sets it for that record.
-type FileReferenceAllowlist map[string]map[string]struct{}
+// A file path in a stored record is read only when the configuration file sets it for the same field of that record
+// (record type, owner and ID).
+type FileReferenceAllowlist map[fileReferenceRecord]map[pb.FileReference]struct{}
 
-func (a FileReferenceAllowlist) add(id string, refs []pb.FileReference) {
+func (a FileReferenceAllowlist) add(record fileReferenceRecord, refs []pb.FileReference) {
 	if len(refs) == 0 {
 		return
 	}
-	paths, ok := a[id]
+	allowed, ok := a[record]
 	if !ok {
-		paths = make(map[string]struct{}, len(refs))
-		a[id] = paths
+		allowed = make(map[pb.FileReference]struct{}, len(refs))
+		a[record] = allowed
 	}
 	for _, r := range refs {
-		paths[r.Path] = struct{}{}
+		allowed[r] = struct{}{}
 	}
 }
 
 // NewFileReferenceAllowlist collects the file paths of the pre-configured enrollment groups and their hubs.
-func NewFileReferenceAllowlist(groups EnrollmentGroups) FileReferenceAllowlist {
+// An error is returned if a pre-configured enrollment group cannot be converted, the service must not start with
+// an incomplete allowlist.
+func NewFileReferenceAllowlist(groups EnrollmentGroups) (FileReferenceAllowlist, error) {
 	a := make(FileReferenceAllowlist)
 	for _, g := range groups {
 		eg, hubs, err := g.ToProto()
 		if err != nil {
-			continue
+			return nil, fmt.Errorf("enrollment group(%v): %w", g.ID, err)
 		}
-		a.add(eg.GetId(), eg.FileReferences())
+		a.add(fileReferenceRecord{kind: fileReferenceEnrollmentGroup, owner: eg.GetOwner(), id: eg.GetId()}, eg.FileReferences())
 		for _, h := range hubs {
-			a.add(h.GetId(), h.FileReferences())
+			a.add(fileReferenceRecord{kind: fileReferenceHub, owner: h.GetOwner(), id: h.GetId()}, h.FileReferences())
 		}
 	}
-	return a
+	return a, nil
 }
 
-// Check returns an error if a reference of the record is not set by the service configuration.
-func (a FileReferenceAllowlist) Check(id string, refs []pb.FileReference) error {
-	allowed := a[id]
+func (a FileReferenceAllowlist) check(record fileReferenceRecord, refs []pb.FileReference) error {
+	allowed := a[record]
 	var fields []string
 	for _, r := range refs {
-		if _, ok := allowed[r.Path]; !ok {
+		if _, ok := allowed[r]; !ok {
 			fields = append(fields, r.Field)
 		}
 	}
@@ -57,4 +74,15 @@ func (a FileReferenceAllowlist) Check(id string, refs []pb.FileReference) error 
 		return nil
 	}
 	return fmt.Errorf("%v - file paths are supported only for records from the configuration file, use data URIs (data:...)", strings.Join(fields, ","))
+}
+
+// CheckEnrollmentGroup returns an error if a file reference of the enrollment group is not set by the service
+// configuration for the enrollment group.
+func (a FileReferenceAllowlist) CheckEnrollmentGroup(g *pb.EnrollmentGroup) error {
+	return a.check(fileReferenceRecord{kind: fileReferenceEnrollmentGroup, owner: g.GetOwner(), id: g.GetId()}, g.FileReferences())
+}
+
+// CheckHub returns an error if a file reference of the hub is not set by the service configuration for the hub.
+func (a FileReferenceAllowlist) CheckHub(h *pb.Hub) error {
+	return a.check(fileReferenceRecord{kind: fileReferenceHub, owner: h.GetOwner(), id: h.GetId()}, h.FileReferences())
 }
