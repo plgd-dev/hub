@@ -23,6 +23,9 @@ func (d *DeviceProvisionServiceServer) CreateEnrollmentGroup(ctx context.Context
 		PreSharedKey:         req.GetPreSharedKey(),
 		Name:                 req.GetName(),
 	}
+	if err = pb.ValidateNoFileReferences(g.FileReferences()); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, "enrollment group('%v'): %v", g.GetId(), err)
+	}
 	err = d.store.CreateEnrollmentGroup(ctx, owner, g)
 	if err != nil {
 		return nil, status.Errorf(codes.InvalidArgument, "enrollment group('%v'): %v", g.GetId(), err)

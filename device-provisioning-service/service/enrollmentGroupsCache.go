@@ -4,6 +4,8 @@ import (
 	"context"
 	"crypto/x509"
 	"errors"
+	"fmt"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -30,15 +32,17 @@ type EnrollmentGroupsCache struct {
 	store      *mongodb.Store
 	expiration time.Duration
 	wg         sync.WaitGroup
+	fileRefs   FileReferenceAllowlist
 }
 
-func NewEnrollmentGroupsCache(ctx context.Context, expiration time.Duration, store *mongodb.Store, logger log.Logger) *EnrollmentGroupsCache {
+func NewEnrollmentGroupsCache(ctx context.Context, expiration time.Duration, store *mongodb.Store, fileRefs FileReferenceAllowlist, logger log.Logger) *EnrollmentGroupsCache {
 	ctx, cancel := context.WithCancel(ctx)
 	eg := EnrollmentGroupsCache{
 		store:      store,
 		expiration: expiration,
 		ctx:        ctx,
 		cancel:     cancel,
+		fileRefs:   fileRefs,
 	}
 	eg.wg.Add(1)
 	go func() {
@@ -114,30 +118,22 @@ func (c *EnrollmentGroupsCache) Close() {
 	c.wg.Wait()
 }
 
-func (c *EnrollmentGroupsCache) getEnrollmentGroupsFromCache(issuerNames []string, onEnrollmentGroup func(g *EnrollmentGroup) (wantNext bool)) bool {
-	for _, issuerName := range issuerNames {
-		v, ok := c.cache.Load(issuerName)
-		if !ok {
-			continue
-		}
-		e, ok := v.(*enrollmentGroupsElement)
-		if !ok {
-			continue
-		}
-		wantNext := true
-		e.Range(func(_, value any) bool {
-			if g, ok := value.(*EnrollmentGroup); ok {
-				g.expireAt.Store(new(time.Now().Add(c.expiration)))
-				wantNext = onEnrollmentGroup(g)
-				return wantNext
-			}
-			return true
-		})
-		if !wantNext {
-			return true
+func (c *EnrollmentGroupsCache) newEnrollmentGroup(g *pb.EnrollmentGroup) (*EnrollmentGroup, error) {
+	if err := c.fileRefs.CheckEnrollmentGroup(g); err != nil {
+		return nil, err
+	}
+	var attestationMechanismX509CertificateChain []*x509.Certificate
+	if g.GetAttestationMechanism().GetX509().GetCertificateChain() != "" {
+		var err error
+		attestationMechanismX509CertificateChain, err = g.GetAttestationMechanism().GetX509().ResolveCertificateChain()
+		if err != nil {
+			return nil, fmt.Errorf("cannot parse AttestationMechanism.X509.CertificateChain: %w", err)
 		}
 	}
-	return false
+	return &EnrollmentGroup{
+		EnrollmentGroup:                          g,
+		AttestationMechanismX509CertificateChain: attestationMechanismX509CertificateChain,
+	}, nil
 }
 
 func (c *EnrollmentGroupsCache) iterateOverGroups(ctx context.Context, iter store.EnrollmentGroupIter, onEnrollmentGroup func(g *EnrollmentGroup) bool) error {
@@ -146,23 +142,14 @@ func (c *EnrollmentGroupsCache) iterateOverGroups(ctx context.Context, iter stor
 		if !iter.Next(ctx, &g) {
 			break
 		}
-		var attestationMechanismX509CertificateChain []*x509.Certificate
-		var err error
-		if g.GetAttestationMechanism().GetX509().GetCertificateChain() != "" {
-			attestationMechanismX509CertificateChain, err = g.GetAttestationMechanism().GetX509().ResolveCertificateChain()
-			if err != nil {
-				log.Errorf("cannot parse AttestationMechanism.X509.CertificateChain for enrollment group %v", g.GetId())
-				continue
-			}
-		}
-		eg := &EnrollmentGroup{
-			EnrollmentGroup:                          &g,
-			AttestationMechanismX509CertificateChain: attestationMechanismX509CertificateChain,
-		}
-		eg.expireAt.Store(new(time.Now().Add(c.expiration)))
-		if !c.storeEnrollmentGroup(g.GetAttestationMechanism().GetX509().GetLeadCertificateName(), eg) {
+		eg, err := c.newEnrollmentGroup(&g)
+		if err != nil {
+			log.Errorf("cannot load enrollment group %v: %v", g.GetId(), err)
 			continue
 		}
+		eg.expireAt.Store(new(time.Now().Add(c.expiration)))
+		c.storeEnrollmentGroup(g.GetAttestationMechanism().GetX509().GetLeadCertificateName(), eg)
+		// every loaded group is passed, also a group that another request stored meanwhile
 		if !onEnrollmentGroup(eg) {
 			break
 		}
@@ -170,11 +157,9 @@ func (c *EnrollmentGroupsCache) iterateOverGroups(ctx context.Context, iter stor
 	return iter.Err()
 }
 
+// GetEnrollmentGroupsByIssuerNames loads the enrollment groups of all owners for the issuer names from the database.
+// The groups are not taken from the cache: the verification of a device needs all candidate groups.
 func (c *EnrollmentGroupsCache) GetEnrollmentGroupsByIssuerNames(ctx context.Context, issuerNames []string, onEnrollmentGroup func(g *EnrollmentGroup) bool) error {
-	if c.getEnrollmentGroupsFromCache(issuerNames, onEnrollmentGroup) {
-		return nil
-	}
-
 	return c.store.LoadEnrollmentGroups(ctx, "", &pb.GetEnrollmentGroupsRequest{
 		AttestationMechanismX509CertificateNames: issuerNames,
 	}, func(ctx context.Context, iter store.EnrollmentGroupIter) (err error) {
@@ -190,27 +175,89 @@ func compareEnrollmentGroupLeafCertificate(cert *x509.Certificate, g *Enrollment
 	return cert.CheckSignatureFrom(g.AttestationMechanismX509CertificateChain[0]) == nil
 }
 
-func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, chains [][]*x509.Certificate) (*EnrollmentGroup, bool, error) {
-	var eg *EnrollmentGroup
+func issuerNamesOfChains(chains [][]*x509.Certificate) []string {
+	issuerNames := make([]string, 0, 4)
 	for _, chain := range chains {
 		for _, cert := range chain {
-			err := c.GetEnrollmentGroupsByIssuerNames(ctx, []string{cert.Issuer.CommonName}, func(g *EnrollmentGroup) bool {
-				if compareEnrollmentGroupLeafCertificate(cert, g) {
-					eg = g
-					return false
-				}
-				return true
-			})
-			if err != nil {
-				return nil, false, err
-			}
-			if eg != nil {
-				return eg, true, nil
+			if !slices.Contains(issuerNames, cert.Issuer.CommonName) {
+				issuerNames = append(issuerNames, cert.Issuer.CommonName)
 			}
 		}
 	}
+	return issuerNames
+}
 
-	return nil, false, nil
+// selectEnrollmentGroup returns the enrollment group whose certificate signed the most specific
+// certificate of the chains. If the chains match enrollment groups of more than one owner, the device
+// cannot be assigned to an owner and an error is returned. Among several matching enrollment groups
+// of one owner, the most specific one (over all chains) is selected, and for equally specific groups the group with
+// the lowest ID, so the result depends neither on the order of the groups nor on the order of the chains.
+// Only a group whose trust configuration verified the device certificate (verifiedGroupIDs) is selected, all
+// matching groups are used to detect a conflict of owners.
+func selectEnrollmentGroup(chains [][]*x509.Certificate, groups []*EnrollmentGroup, verifiedGroupIDs []string) (*EnrollmentGroup, bool, error) {
+	var selected *EnrollmentGroup
+	selectedDepth := 0
+	matchedGroups := make(map[string][]string) // owner -> group IDs
+	for _, chain := range chains {
+		for depth, cert := range chain {
+			for _, g := range groups {
+				if g.GetAttestationMechanism().GetX509().GetLeadCertificateName() != cert.Issuer.CommonName ||
+					!compareEnrollmentGroupLeafCertificate(cert, g) {
+					continue
+				}
+				if !slices.Contains(matchedGroups[g.GetOwner()], g.GetId()) {
+					matchedGroups[g.GetOwner()] = append(matchedGroups[g.GetOwner()], g.GetId())
+				}
+				if !slices.Contains(verifiedGroupIDs, g.GetId()) {
+					continue
+				}
+				if selected == nil || depth < selectedDepth || (depth == selectedDepth && g.GetId() < selected.GetId()) {
+					selected = g
+					selectedDepth = depth
+				}
+			}
+		}
+	}
+	if len(matchedGroups) > 1 {
+		log.Warnf("certificate chain matches enrollment groups of several owners %v, the device cannot be provisioned until the conflict is resolved", matchedGroups)
+		return nil, false, errors.New("certificate chain matches enrollment groups of several owners")
+	}
+	return selected, selected != nil, nil
+}
+
+// GetEnrollmentGroup finds the enrollment group for the verified device. The enrollment groups are loaded from the
+// database, so all candidates of all owners are considered.
+func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *VerifiedPeer) (*EnrollmentGroup, bool, error) {
+	if peer == nil {
+		return nil, false, nil
+	}
+	chains := peer.Chains
+	issuerNames := issuerNamesOfChains(chains)
+	if len(issuerNames) == 0 {
+		return nil, false, nil
+	}
+	var groups []*EnrollmentGroup
+	err := c.store.LoadEnrollmentGroups(ctx, "", &pb.GetEnrollmentGroupsRequest{
+		AttestationMechanismX509CertificateNames: issuerNames,
+	}, func(ctx context.Context, iter store.EnrollmentGroupIter) error {
+		for {
+			var g pb.EnrollmentGroup
+			if !iter.Next(ctx, &g) {
+				break
+			}
+			eg, err := c.newEnrollmentGroup(&g)
+			if err != nil {
+				log.Errorf("cannot load enrollment group %v: %v", g.GetId(), err)
+				continue
+			}
+			groups = append(groups, eg)
+		}
+		return iter.Err()
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return selectEnrollmentGroup(chains, groups, peer.GroupIDs)
 }
 
 func (c *EnrollmentGroupsCache) CheckExpirations(t time.Time) {

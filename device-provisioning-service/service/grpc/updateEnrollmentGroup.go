@@ -37,26 +37,30 @@ func (d *DeviceProvisionServiceServer) loadEnrollmentGroup(ctx context.Context, 
 }
 
 func (d *DeviceProvisionServiceServer) UpdateEnrollmentGroup(ctx context.Context, req *pb.UpdateEnrollmentGroupRequest) (*pb.EnrollmentGroup, error) {
-	x509Attestation := req.GetEnrollmentGroup().GetAttestationMechanism().GetX509()
-	if x509Attestation != nil {
-		err := x509Attestation.Validate()
-		if err != nil {
-			return nil, status.Errorf(codes.InvalidArgument, errEnrollmentGroupFmt, req.GetId(), err)
-		}
-	}
 	owner, err := grpc.OwnerFromTokenMD(ctx, d.ownerClaim)
 	if err != nil {
 		return nil, status.Errorf(codes.Unauthenticated, "cannot get owner: %v", err)
 	}
-
-	err = d.store.UpdateEnrollmentGroup(ctx, owner, &pb.EnrollmentGroup{
+	g := &pb.EnrollmentGroup{
 		Id:                   req.GetId(),
 		Owner:                owner,
 		AttestationMechanism: req.GetEnrollmentGroup().GetAttestationMechanism(),
 		HubIds:               req.GetEnrollmentGroup().GetHubIds(),
 		PreSharedKey:         req.GetEnrollmentGroup().GetPreSharedKey(),
 		Name:                 req.GetEnrollmentGroup().GetName(),
-	})
+	}
+	if err = pb.ValidateNoFileReferences(g.FileReferences()); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, errEnrollmentGroupFmt, req.GetId(), err)
+	}
+	x509Attestation := g.GetAttestationMechanism().GetX509()
+	if x509Attestation != nil {
+		err = x509Attestation.Validate()
+		if err != nil {
+			return nil, status.Errorf(codes.InvalidArgument, errEnrollmentGroupFmt, req.GetId(), err)
+		}
+	}
+
+	err = d.store.UpdateEnrollmentGroup(ctx, owner, g)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNilDocument) {
 			return nil, status.Errorf(codes.NotFound, errEnrollmentGroupNotFoundFmt, req.GetId())

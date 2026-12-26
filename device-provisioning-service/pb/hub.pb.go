@@ -25,11 +25,11 @@ type TlsConfig struct {
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
-	// the root certificates. Supported formats: </path/to/cert.pem>,<data:;base64,{PEM in BASE64}>
+	// the root certificates. Supported formats: <data:;base64,{PEM in BASE64}>, </path/to/cert.pem> (file paths only in the service configuration file, not through the API)
 	CaPool []string `protobuf:"bytes,1,rep,name=ca_pool,json=caPool,proto3" json:"ca_pool,omitempty" bson:"ca_pool"` // @gotags: bson:"ca_pool"
-	// private key. Supported formats: </path/to/cert.pem>,<data:;base64,{PEM in BASE64}>
+	// private key. Supported formats: <data:;base64,{PEM in BASE64}>, </path/to/cert.pem> (file paths only in the service configuration file, not through the API)
 	Key string `protobuf:"bytes,2,opt,name=key,proto3" json:"key,omitempty" bson:"key"` // @gotags: bson:"key"
-	// certificate. Supported formats: </path/to/cert.pem>,<data:;base64,{PEM in BASE64}>
+	// certificate. Supported formats: <data:;base64,{PEM in BASE64}>, </path/to/cert.pem> (file paths only in the service configuration file, not through the API)
 	Cert string `protobuf:"bytes,3,opt,name=cert,proto3" json:"cert,omitempty" bson:"cert"` // @gotags: bson:"cert"
 	// use system certification pool
 	UseSystemCaPool bool `protobuf:"varint,4,opt,name=use_system_ca_pool,json=useSystemCaPool,proto3" json:"use_system_ca_pool,omitempty" bson:"useSystemCaPool"` // @gotags: bson:"useSystemCaPool"
@@ -226,7 +226,7 @@ type AuthorizationProviderConfig struct {
 	Scopes []string `protobuf:"bytes,4,rep,name=scopes,proto3" json:"scopes,omitempty" bson:"scopes"` // @gotags: bson:"scopes"
 	// audience will be set in token
 	Audience string `protobuf:"bytes,5,opt,name=audience,proto3" json:"audience,omitempty" bson:"audience"` // @gotags: bson:"audience"
-	// client secret. Supported formats: </path/to/clientSecret>,<data:;base64,{ClientSecret in BASE64}>
+	// client secret. Supported formats: <data:;base64,{ClientSecret in BASE64}>, </path/to/clientSecret> (file paths only in the service configuration file, not through the API)
 	ClientSecret string `protobuf:"bytes,6,opt,name=client_secret,json=clientSecret,proto3" json:"client_secret,omitempty" bson:"clientSecret"` // @gotags: bson:"clientSecret"
 	// http configuration
 	Http *HttpConfig `protobuf:"bytes,7,opt,name=http,proto3" json:"http,omitempty" bson:"http"` // @gotags: bson:"http"

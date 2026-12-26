@@ -30,9 +30,10 @@ type LinkedHubCache struct {
 	cancel context.CancelFunc
 
 	tracerProvider trace.TracerProvider
+	fileRefs       FileReferenceAllowlist
 }
 
-func NewLinkedHubCache(ctx context.Context, expiration time.Duration, store *mongodb.Store, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) *LinkedHubCache {
+func NewLinkedHubCache(ctx context.Context, expiration time.Duration, store *mongodb.Store, fileRefs FileReferenceAllowlist, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) *LinkedHubCache {
 	ctx, cancel := context.WithCancel(ctx)
 	c := &LinkedHubCache{
 		ctx:            ctx,
@@ -44,6 +45,7 @@ func NewLinkedHubCache(ctx context.Context, expiration time.Duration, store *mon
 		tracerProvider: tracerProvider,
 		fileWatcher:    fileWatcher,
 		store:          store,
+		fileRefs:       fileRefs,
 	}
 	c.wg.Add(2)
 	go func() {
@@ -179,6 +181,11 @@ func (c *LinkedHubCache) getHubs(ctx context.Context, eg *EnrollmentGroup) ([]*L
 		if !ok {
 			errs = append(errs, fmt.Errorf("cannot create linked hub(hubId: %v): not found", hubID))
 			continue
+		}
+		// a hub that is not allowed by the file reference policy is a configuration error, not a failure of the
+		// hub: the enrollment group is not used, so a device is not moved to another hub of the group
+		if err := c.fileRefs.CheckHub(hub); err != nil {
+			return nil, fmt.Errorf("cannot create linked hub(id:%v, hubId: %v): %w", hub.GetId(), hub.GetHubId(), err)
 		}
 		h, err := NewLinkedHub(ctx, c.expiration, hub, c.fileWatcher, c.logger, c.tracerProvider)
 		if err != nil {
