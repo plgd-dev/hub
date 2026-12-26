@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"time"
@@ -15,6 +16,7 @@ import (
 	"github.com/plgd-dev/hub/v2/pkg/log"
 	pkgHttp "github.com/plgd-dev/hub/v2/pkg/net/http"
 	pkgHttpJwt "github.com/plgd-dev/hub/v2/pkg/net/http/jwt"
+	pkgJwt "github.com/plgd-dev/hub/v2/pkg/security/jwt"
 	pkgOAuth2 "github.com/plgd-dev/hub/v2/pkg/security/oauth2"
 	"go.opentelemetry.io/otel/trace"
 )
@@ -31,13 +33,16 @@ type ProvisionCacheData struct {
 
 // RequestHandler handles incoming requests
 type RequestHandler struct {
-	ownerClaim     string
-	provider       *pkgOAuth2.PlgdProvider
-	store          *Store
-	provisionCache *cache.Cache[string, ProvisionCacheData]
-	subManager     *SubscriptionManager
-	triggerTask    OnTaskTrigger
-	tracerProvider trace.TracerProvider
+	ownerClaim         string
+	validator          pkgHttpJwt.Validator
+	administrators     map[string]struct{}
+	maxRequestBodySize int64
+	provider           *pkgOAuth2.PlgdProvider
+	store              *Store
+	provisionCache     *cache.Cache[string, ProvisionCacheData]
+	subManager         *SubscriptionManager
+	triggerTask        OnTaskTrigger
+	tracerProvider     trace.TracerProvider
 }
 
 func logAndWriteErrorResponse(err error, statusCode int, w http.ResponseWriter) {
@@ -51,11 +56,12 @@ func logAndWriteErrorResponse(err error, statusCode int, w http.ResponseWriter) 
 }
 
 func NewRequestHandler(
-	ownerClaim string,
+	config HTTPConfig,
 	provider *pkgOAuth2.PlgdProvider,
 	subManager *SubscriptionManager,
 	store *Store,
 	triggerTask OnTaskTrigger,
+	validator pkgHttpJwt.Validator,
 	tracerProvider trace.TracerProvider,
 ) *RequestHandler {
 	cache := cache.NewCache[string, ProvisionCacheData]()
@@ -64,15 +70,64 @@ func NewRequestHandler(
 		cache.CheckExpirations(now)
 		return true
 	})
-	return &RequestHandler{
-		ownerClaim:     ownerClaim,
-		provider:       provider,
-		subManager:     subManager,
-		store:          store,
-		provisionCache: cache,
-		triggerTask:    triggerTask,
-		tracerProvider: tracerProvider,
+	administrators := make(map[string]struct{}, len(config.Authorization.Administrators))
+	for _, a := range config.Authorization.Administrators {
+		administrators[a] = struct{}{}
 	}
+	return &RequestHandler{
+		ownerClaim:         config.Authorization.OwnerClaim,
+		validator:          validator,
+		administrators:     administrators,
+		maxRequestBodySize: config.GetMaxRequestBodySize(),
+		provider:           provider,
+		subManager:         subManager,
+		store:              store,
+		provisionCache:     cache,
+		triggerTask:        triggerTask,
+		tracerProvider:     tracerProvider,
+	}
+}
+
+// getOwner returns the owner from the verified token of the request.
+func (rh *RequestHandler) getOwner(r *http.Request) (string, error) {
+	token, err := pkgHttp.GetToken(r.Header.Get("Authorization"))
+	if err != nil {
+		return "", fmt.Errorf("cannot get owner from Authorization header: %w", err)
+	}
+	if rh.validator == nil {
+		return "", errors.New("cannot get owner from Authorization header: validator is not set")
+	}
+	claims := pkgJwt.Claims{}
+	if err = rh.validator.ParseWithClaims(r.Context(), token, &claims); err != nil {
+		return "", fmt.Errorf("cannot get owner from Authorization header: %w", err)
+	}
+	owner, err := claims.GetOwner(rh.ownerClaim)
+	if err != nil {
+		return "", fmt.Errorf("cannot get owner from Authorization header: %w", err)
+	}
+	if owner == "" {
+		return "", fmt.Errorf("cannot get owner from Authorization header: claim '%v' was not found", rh.ownerClaim)
+	}
+	return owner, nil
+}
+
+func (rh *RequestHandler) isAdministrator(owner string) bool {
+	_, ok := rh.administrators[owner]
+	return ok
+}
+
+// canManageLinkedCloud reports whether the owner may delete the linked cloud.
+func (rh *RequestHandler) canManageLinkedCloud(owner string, linkedCloud store.LinkedCloud) bool {
+	if rh.isAdministrator(owner) {
+		return true
+	}
+	return linkedCloud.OwnerID != "" && linkedCloud.OwnerID == owner
+}
+
+// canAddLinkedCloud reports whether the owner may add a linked cloud. When no administrator is configured,
+// every authenticated user may add a linked cloud.
+func (rh *RequestHandler) canAddLinkedCloud(owner string) bool {
+	return len(rh.administrators) == 0 || rh.isAdministrator(owner)
 }
 
 func healthCheck(w http.ResponseWriter, _ *http.Request) {

@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -44,6 +46,28 @@ type Subscription struct {
 	Href            string
 	SigningSecret   string
 	CorrelationID   string
+}
+
+// String returns a description of the subscription without the signing secret, so it is never written to logs or responses.
+func (s Subscription) String() string {
+	return fmt.Sprintf("Subscription(ID: %v, Type: %v, LinkedAccountID: %v, LinkedCloudID: %v, DeviceID: %v, Href: %v, CorrelationID: %v)",
+		s.ID, s.Type, s.LinkedAccountID, s.LinkedCloudID, s.DeviceID, s.Href, s.CorrelationID)
+}
+
+// GoString hides the signing secret also for the %#v verb.
+func (s Subscription) GoString() string {
+	return s.String()
+}
+
+// verifyEventSignature checks the signature of the event in constant time.
+func verifyEventSignature(signingSecret string, header events.EventHeader, body []byte) bool {
+	calcEventSignature := events.CalculateEventSignature(signingSecret,
+		header.ContentType,
+		header.EventType,
+		header.ID,
+		header.SequenceNumber,
+		header.EventTimestamp, body)
+	return hmac.Equal([]byte(header.EventSignature), []byte(calcEventSignature))
 }
 
 type SubscriptionManager struct {
@@ -113,7 +137,7 @@ func subscribe(ctx context.Context, tracerProvider trace.TracerProvider, href, c
 		}()
 		errW := json.WriteTo(w, reqBody)
 		if errW != nil {
-			log.Errorf("cannot encode %+v to json: %w", reqBody, errW)
+			log.Errorf("cannot encode subscription request to json: %w", errW)
 		}
 	}()
 	httpResp, err := client.Do(req)
@@ -128,7 +152,7 @@ func subscribe(ctx context.Context, tracerProvider trace.TracerProvider, href, c
 	if httpResp.StatusCode != http.StatusOK && httpResp.StatusCode != http.StatusCreated {
 		return resp, fmt.Errorf("unexpected statusCode %v", httpResp.StatusCode)
 	}
-	err = json.ReadFrom(httpResp.Body, &resp)
+	err = json.ReadFrom(io.LimitReader(httpResp.Body, maxLinkedCloudResponseBodySize), &resp)
 	if err != nil {
 		return resp, fmt.Errorf("cannot device response: %w", err)
 	}
@@ -163,48 +187,43 @@ func cancelSubscription(ctx context.Context, tracerProvider trace.TracerProvider
 	return nil
 }
 
-func (s *SubscriptionManager) getSubscriptionData(subscriptionID, correlationID string) (SubscriptionData, error) {
-	data := s.cache.Load(correlationID)
-	if data != nil {
-		subData := data.Data()
-		subData.subscription.ID = subscriptionID
-		newSubscription, loaded, err := s.store.LoadOrCreateSubscription(subData.subscription)
-		s.cache.Delete(correlationID)
-		if err != nil {
-			return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: %w", correlationID, subscriptionID, err)
-		}
-		if loaded && newSubscription.subscription.ID != subscriptionID {
-			return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: duplicit subscription(CorrelationID %v, ID: %v)",
-				subscriptionID, subscriptionID, newSubscription.subscription.CorrelationID, newSubscription.subscription.ID)
-		}
-		subData.subscription = newSubscription.subscription
-		return subData, nil
+// lookupSubscriptionData returns the data of the subscription without changing any state. pending is true for a
+// subscription that waits for its first event, its ID is bound by bindSubscription after the event is verified.
+func (s *SubscriptionManager) lookupSubscriptionData(subscriptionID, correlationID string) (subData SubscriptionData, pending bool, err error) {
+	if data := s.cache.Load(correlationID); data != nil {
+		return data.Data(), true, nil
 	}
-	newSubscription, ok := s.store.LoadSubscription(subscriptionID)
+	subData, ok := s.store.LoadSubscription(subscriptionID)
 	if !ok {
-		return SubscriptionData{}, fmt.Errorf("cannot load subscription(CorrelationID: %v, ID: %v) from DB: not found",
+		return SubscriptionData{}, false, fmt.Errorf("cannot load subscription(CorrelationID: %v, ID: %v) from DB: not found",
 			correlationID, subscriptionID)
 	}
-	return newSubscription, nil
+	return subData, false, nil
 }
 
-func (s *SubscriptionManager) handleEvent(ctx context.Context, header events.EventHeader, body []byte) (int, error) {
-	subData, err := s.getSubscriptionData(header.ID, header.CorrelationID)
+// bindSubscription stores the ID of a pending subscription, received with its first verified event.
+func (s *SubscriptionManager) bindSubscription(subData SubscriptionData, subscriptionID, correlationID string) (SubscriptionData, error) {
+	subData.subscription.ID = subscriptionID
+	newSubscription, loaded, err := s.store.LoadOrCreateSubscription(subData.subscription)
+	s.cache.Delete(correlationID)
 	if err != nil {
-		return http.StatusGone, err
+		return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: %w", correlationID, subscriptionID, err)
+	}
+	if loaded && newSubscription.subscription.ID != subscriptionID {
+		return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: duplicit subscription(CorrelationID %v, ID: %v)",
+			correlationID, subscriptionID, newSubscription.subscription.CorrelationID, newSubscription.subscription.ID)
+	}
+	subData.subscription = newSubscription.subscription
+	return subData, nil
+}
+
+func (s *SubscriptionManager) handleEvent(ctx context.Context, header events.EventHeader, subData SubscriptionData, body []byte) (int, error) {
+	if !verifyEventSignature(subData.subscription.SigningSecret, header, body) {
+		log.Debugf("invalid event signature for subscription %v", header.ID)
+		return http.StatusBadRequest, errors.New("invalid event signature")
 	}
 
-	// verify event signature
-	calcEventSignature := events.CalculateEventSignature(subData.subscription.SigningSecret,
-		header.ContentType,
-		header.EventType,
-		header.ID,
-		header.SequenceNumber,
-		header.EventTimestamp, body)
-	if header.EventSignature != calcEventSignature {
-		return http.StatusBadRequest, fmt.Errorf("invalid event signature %v(%+v != %+v, %s): not match", header.ID, subData.subscription, header, body)
-	}
-
+	var err error
 	subData.linkedAccount, err = refreshTokens(ctx, s.tracerProvider, subData.linkedAccount, subData.linkedCloud, s.provider, s.store)
 	if err != nil {
 		return http.StatusInternalServerError, fmt.Errorf("cannot refresh token: %w", err)

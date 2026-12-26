@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/plgd-dev/hub/v2/pkg/security/oauth2"
 )
@@ -78,4 +79,24 @@ type LinkedAccount struct {
 	LinkedCloudID string `bson:"linkedcloudid"`
 	UserID        string
 	Data          LinkedAccountData
+}
+
+// String returns a description of the linked account without tokens, so the tokens are never written to logs.
+func (l LinkedAccount) String() string {
+	return fmt.Sprintf("LinkedAccount(ID: %v, LinkedCloudID: %v, UserID: %v)", l.ID, l.LinkedCloudID, l.UserID)
+}
+
+// GoString hides tokens also for the %#v verb.
+func (l LinkedAccount) GoString() string {
+	return l.String()
+}
+
+// String hides the tokens of the linked account data.
+func (d LinkedAccountData) String() string {
+	return fmt.Sprintf("LinkedAccountData(State: %v)", d.State)
+}
+
+// GoString hides tokens also for the %#v verb.
+func (d LinkedAccountData) GoString() string {
+	return d.String()
 }

@@ -50,12 +50,17 @@ func (c *APIsConfig) Validate() error {
 	return nil
 }
 
+// DefaultMaxRequestBodySize is used when maxRequestBodySize is not set.
+const DefaultMaxRequestBodySize = 4 * 1024 * 1024
+
 type HTTPConfig struct {
-	EventsURL     string              `yaml:"eventsURL" json:"eventsUrl"`
-	PullDevices   PullDevicesConfig   `yaml:"pullDevices" json:"pullDevices"`
-	Connection    listener.Config     `yaml:",inline" json:",inline"`
-	Authorization AuthorizationConfig `yaml:"authorization" json:"authorization"`
-	Server        server.Config       `yaml:",inline" json:",inline"`
+	EventsURL string `yaml:"eventsURL" json:"eventsUrl"`
+	// MaxRequestBodySize is the maximal size of a request body in bytes. Zero means DefaultMaxRequestBodySize.
+	MaxRequestBodySize int64               `yaml:"maxRequestBodySize" json:"maxRequestBodySize"`
+	PullDevices        PullDevicesConfig   `yaml:"pullDevices" json:"pullDevices"`
+	Connection         listener.Config     `yaml:",inline" json:",inline"`
+	Authorization      AuthorizationConfig `yaml:"authorization" json:"authorization"`
+	Server             server.Config       `yaml:",inline" json:",inline"`
 }
 
 type PullDevicesConfig struct {
@@ -71,8 +76,11 @@ func (c *PullDevicesConfig) Validate() error {
 }
 
 type AuthorizationConfig struct {
-	OwnerClaim    string `yaml:"ownerClaim" json:"ownerClaim"`
-	oauth2.Config `yaml:",inline" json:",inline"`
+	OwnerClaim string `yaml:"ownerClaim" json:"ownerClaim"`
+	// Administrators are the owners (values of the owner claim) allowed to add and delete any linked cloud
+	// and to see and delete the linked accounts of all users.
+	Administrators []string `yaml:"administrators" json:"administrators"`
+	oauth2.Config  `yaml:",inline" json:",inline"`
 }
 
 func (c *AuthorizationConfig) Validate() error {
@@ -82,9 +90,19 @@ func (c *AuthorizationConfig) Validate() error {
 	return c.Config.Validate()
 }
 
+func (c *HTTPConfig) GetMaxRequestBodySize() int64 {
+	if c.MaxRequestBodySize <= 0 {
+		return DefaultMaxRequestBodySize
+	}
+	return c.MaxRequestBodySize
+}
+
 func (c *HTTPConfig) Validate() error {
 	if c.EventsURL == "" {
 		return fmt.Errorf("eventsURL('%v')", c.EventsURL)
+	}
+	if c.MaxRequestBodySize < 0 {
+		return fmt.Errorf("maxRequestBodySize('%v')", c.MaxRequestBodySize)
 	}
 	if err := c.PullDevices.Validate(); err != nil {
 		return fmt.Errorf("pullDevices('%w')", err)

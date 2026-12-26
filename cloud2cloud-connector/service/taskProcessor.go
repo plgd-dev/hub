@@ -32,6 +32,16 @@ type Task struct {
 	href          string
 }
 
+// String returns a description of the task without tokens and secrets, so they are never written to logs.
+func (t Task) String() string {
+	return fmt.Sprintf("Task(Type: %v, LinkedCloudID: %v, LinkedAccountID: %v, DeviceID: %v, Href: %v)", t.taskType, t.linkedCloud.ID, t.linkedAccount.ID, t.deviceID, t.href)
+}
+
+// GoString hides tokens and secrets also for the %#v verb.
+func (t Task) GoString() string {
+	return t.String()
+}
+
 type OnTaskTrigger func(Task)
 
 type TaskProcessor struct {
@@ -72,12 +82,12 @@ func (h *TaskProcessor) pullDevice(ctx context.Context, e Task) error {
 	err := Get(ctx, h.tracerProvider, e.linkedCloud.Endpoint.URL+prefixDevicesPath+e.deviceID, e.linkedAccount, e.linkedCloud, &device)
 	if err != nil {
 		h.pulledDevices.Delete(key)
-		return fmt.Errorf("cannot pull device %v for linked linkedAccount(%v): %w", e.deviceID, e.linkedAccount, err)
+		return fmt.Errorf("cannot pull device %v for linked account %v: %w", e.deviceID, e.linkedAccount.ID, err)
 	}
 	err = publishDeviceResources(ctx, h.raClient, e.deviceID, e.linkedAccount, e.linkedCloud, device, h.Trigger)
 	if err != nil {
 		h.pulledDevices.Delete(key)
-		return fmt.Errorf("cannot publish device %v resources for linkedAccount(%v): %w", e.deviceID, e.linkedAccount, err)
+		return fmt.Errorf("cannot publish device %v resources for linked account %v: %w", e.deviceID, e.linkedAccount.ID, err)
 	}
 	return nil
 }
@@ -109,6 +119,13 @@ func (h *TaskProcessor) handleTask(e Task, subscriptionManager *SubscriptionMana
 	}
 }
 
+// recoverPanic logs a panic of a goroutine processing data of a linked cloud, so that one linked account cannot stop the service.
+func recoverPanic(name string) {
+	if r := recover(); r != nil {
+		log.Errorf("recovered from panic in %v: %v", name, r)
+	}
+}
+
 func (h *TaskProcessor) runTask(ctx context.Context, e Task, subscriptionManager *SubscriptionManager) error {
 	err := h.poolGets.Acquire(ctx, 1)
 	if err != nil {
@@ -118,6 +135,7 @@ func (h *TaskProcessor) runTask(ctx context.Context, e Task, subscriptionManager
 	go func() {
 		defer h.wg.Done()
 		defer h.poolGets.Release(1)
+		defer recoverPanic("task " + e.String())
 		if h.delay > 0 {
 			time.Sleep(h.delay)
 		}
@@ -133,7 +151,7 @@ func (h *TaskProcessor) readTask(ctx context.Context, subscriptionManager *Subsc
 	case e := <-h.tasksChan:
 		err := h.runTask(ctx, e, subscriptionManager)
 		if err != nil {
-			log.Errorf("cannot process task %+v: %w", e, err)
+			log.Errorf("cannot process task %v: %w", e, err)
 		}
 		return true, nil
 	case <-ctx.Done():
@@ -154,7 +172,7 @@ func (h *TaskProcessor) Run(ctx context.Context, subscriptionManager *Subscripti
 				defer cancel()
 				err := h.runTask(runctx, e, subscriptionManager)
 				if err != nil {
-					log.Errorf("cannot process task %+v: %w", e, err)
+					log.Errorf("cannot process task %v: %w", e, err)
 				}
 			default:
 				process = false

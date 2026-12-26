@@ -19,6 +19,7 @@ paths:
       tags:
         - Clouds
       summary: Create linked cloud
+      description: When administrators are configured, only they can create a linked cloud. The response does not contain the client secret.
       operationId: createCloud
       requestBody:
         description: Linked cloud object that needs to be added to the store
@@ -34,6 +35,8 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/LinkedCloud"
+        403:
+          description: the user is not allowed to create a linked cloud
       security:
         - c2c_connector_auth:
             - empty
@@ -41,6 +44,7 @@ paths:
       tags:
         - Clouds
       summary: List linked clouds
+      description: Returns the linked clouds without client secrets. Linked accounts are returned only for their owner or for administrators, without tokens and signing secrets.
       operationId: listClouds
       responses:
         200:
@@ -60,11 +64,14 @@ paths:
       tags:
         - Clouds
       summary: Delete linked cloud
+      description: Only the user who created the linked cloud or an administrator can delete it.
       parameters:
         - $ref: "#/components/parameters/cloudId"
       responses:
         200:
           description: successful operation
+        403:
+          description: the user is not allowed to delete the linked cloud
       security:
         - c2c_connector_auth:
             - empty
@@ -86,12 +93,15 @@ paths:
       tags:
         - Accounts
       summary: Delete linked account
+      description: Only the owner of the linked account or an administrator can delete it.
       parameters:
         - $ref: "#/components/parameters/cloudId"
         - $ref: "#/components/parameters/accountId"
       responses:
         200:
           description: successful operation
+        403:
+          description: the user is not allowed to delete the linked account
       security:
         - c2c_connector_auth:
             - empty
