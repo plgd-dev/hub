@@ -117,3 +117,66 @@ func TestProcessEventDoesNotBindPendingSubscriptionWithInvalidSignature(t *testi
 	_, ok := rh.store.LoadSubscription("forged")
 	require.False(t, ok)
 }
+
+func TestBindSubscriptionNotPendingAnymore(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	pending := SubscriptionData{subscription: Subscription{
+		Type:            Type_Devices,
+		LinkedAccountID: "victimAccount",
+		LinkedCloudID:   "cloud",
+		SigningSecret:   testSigningSecret,
+		CorrelationID:   "pending",
+	}}
+	rh.subManager.cache.LoadOrStore("pending", cache.NewElement(pending, time.Now().Add(time.Minute), nil))
+	subData, isPending, err := rh.subManager.lookupSubscriptionData("new", "pending")
+	require.NoError(t, err)
+	require.True(t, isPending)
+
+	// the subscription is withdrawn while its first event is received
+	rh.subManager.cache.Delete("pending")
+	_, err = rh.subManager.bindSubscription(subData, "new", "pending")
+	require.Error(t, err)
+	_, ok := rh.store.LoadSubscription("new")
+	require.False(t, ok)
+}
+
+func TestBindSubscription(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	// the linked account has one devices subscription
+	_, ok := rh.store.PullOutSubscription("sub")
+	require.True(t, ok)
+	pending := SubscriptionData{subscription: Subscription{
+		Type:            Type_Devices,
+		LinkedAccountID: "victimAccount",
+		LinkedCloudID:   "cloud",
+		SigningSecret:   testSigningSecret,
+		CorrelationID:   "pending",
+	}}
+	rh.subManager.cache.LoadOrStore("pending", cache.NewElement(pending, time.Now().Add(time.Minute), nil))
+	subData, _, err := rh.subManager.lookupSubscriptionData("new", "pending")
+	require.NoError(t, err)
+	_, err = rh.subManager.bindSubscription(subData, "new", "pending")
+	require.NoError(t, err)
+	require.Nil(t, rh.subManager.cache.Load("pending"))
+	_, ok = rh.store.LoadSubscription("new")
+	require.True(t, ok)
+	// an event received concurrently with the first event is accepted
+	_, err = rh.subManager.bindSubscription(subData, "new", "pending")
+	require.NoError(t, err)
+	// another subscription ID is not bound to the claimed pending entry
+	_, err = rh.subManager.bindSubscription(subData, "other", "pending")
+	require.Error(t, err)
+}
+
+func TestConfirmSubscriptionCanceled(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	subData, isPending, err := rh.subManager.lookupSubscriptionData("sub", "corr")
+	require.NoError(t, err)
+	require.False(t, isPending)
+	require.NoError(t, rh.subManager.confirmSubscription(subData))
+
+	// the subscription is canceled while its event is received
+	_, ok := rh.store.PullOutSubscription("sub")
+	require.True(t, ok)
+	require.Error(t, rh.subManager.confirmSubscription(subData))
+}

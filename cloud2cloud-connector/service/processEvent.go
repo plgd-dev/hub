@@ -47,6 +47,8 @@ func (rh *RequestHandler) notifyLinkedAccount(w http.ResponseWriter, r *http.Req
 		if err != nil {
 			return http.StatusGone, err
 		}
+	} else if err = rh.subManager.confirmSubscription(subData); err != nil {
+		return http.StatusGone, err
 	}
 
 	return rh.subManager.handleEvent(r.Context(), header, subData, body)

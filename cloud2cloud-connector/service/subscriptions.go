@@ -202,10 +202,18 @@ func (s *SubscriptionManager) lookupSubscriptionData(subscriptionID, correlation
 }
 
 // bindSubscription stores the ID of a pending subscription, received with its first verified event.
+// The pending entry is claimed atomically, so a subscription withdrawn while its first event was received is not
+// bound. An event received concurrently with the event that bound the subscription is accepted.
 func (s *SubscriptionManager) bindSubscription(subData SubscriptionData, subscriptionID, correlationID string) (SubscriptionData, error) {
+	if _, ok := s.cache.LoadAndDelete(correlationID); !ok {
+		bound, ok := s.store.LoadSubscription(subscriptionID)
+		if !ok || bound.subscription.CorrelationID != correlationID {
+			return SubscriptionData{}, fmt.Errorf("cannot bind subscription(CorrelationID: %v, ID: %v): not pending anymore", correlationID, subscriptionID)
+		}
+		return bound, nil
+	}
 	subData.subscription.ID = subscriptionID
 	newSubscription, loaded, err := s.store.LoadOrCreateSubscription(subData.subscription)
-	s.cache.Delete(correlationID)
 	if err != nil {
 		return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: %w", correlationID, subscriptionID, err)
 	}
@@ -215,6 +223,15 @@ func (s *SubscriptionManager) bindSubscription(subData SubscriptionData, subscri
 	}
 	subData.subscription = newSubscription.subscription
 	return subData, nil
+}
+
+// confirmSubscription checks that a bound subscription was not canceled while its event was received.
+func (s *SubscriptionManager) confirmSubscription(subData SubscriptionData) error {
+	current, ok := s.store.LoadSubscription(subData.subscription.ID)
+	if !ok || current.subscription.CorrelationID != subData.subscription.CorrelationID {
+		return fmt.Errorf("cannot load subscription(CorrelationID: %v, ID: %v): canceled", subData.subscription.CorrelationID, subData.subscription.ID)
+	}
+	return nil
 }
 
 func (s *SubscriptionManager) handleEvent(ctx context.Context, header events.EventHeader, subData SubscriptionData, body []byte) (int, error) {
