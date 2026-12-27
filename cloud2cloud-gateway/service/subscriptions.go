@@ -73,21 +73,52 @@ func (s *SubscriptionData) detachRemoved() Subscription {
 	return sub
 }
 
+// restore reverts markRemoved (the removal failed).
+func (s *SubscriptionData) restore() {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.removed = false
+}
+
+// clearConnection drops a dead connection without marking the subscription removed, so Run can reconnect it.
+func (s *SubscriptionData) clearConnection() Subscription {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	sub := s.sub
+	s.sub = nil
+	return sub
+}
+
+// cancelConnectionNoWait closes the connection from a handler of the connection (waiting for it would never end).
+func cancelConnectionNoWait(sub Subscription, subscriptionID string) {
+	if sub == nil {
+		return
+	}
+	if _, err := sub.Cancel(); err != nil {
+		log.Debugf("cannot cancel the connection of subscription %v: %v", subscriptionID, err)
+	}
+}
+
 func (s *SubscriptionData) isRemoved() bool {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	return s.removed
 }
 
-// attach stores the connection unless the subscription was removed.
-func (s *SubscriptionData) attach(sub Subscription) bool {
+var errAlreadyConnected = errors.New("is already connected")
+
+// attach stores the connection unless the subscription was removed or it has a connection.
+func (s *SubscriptionData) attach(sub Subscription) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	if s.removed {
-		return false
+		return errSubscriptionRemoved
+	}
+	if s.sub != nil {
+		return errAlreadyConnected
 	}
 	s.sub = sub
-	return true
+	return nil
 }
 
 func cancelConnection(sub Subscription) {
@@ -389,7 +420,7 @@ func (s *SubscriptionData) Connect(ctx context.Context, emitEvent emitEventFunc,
 		return errSubscriptionRemoved
 	}
 	if s.Subscription() != nil {
-		return errors.New("is already connected")
+		return errAlreadyConnected
 	}
 	h := closeEventHandler{
 		ctx:       ctx,
@@ -412,12 +443,12 @@ func (s *SubscriptionData) Connect(ctx context.Context, emitEvent emitEventFunc,
 
 	sub, err := createSubscriptionFunc(ctx, emitEvent, &h)
 	if err == nil {
-		if s.attach(sub) {
-			return nil
+		if errA := s.attach(sub); errA != nil {
+			// the subscription was removed or connected by another caller while the connection was created
+			cancelConnection(sub)
+			return errA
 		}
-		// the subscription was removed while the connection was created (e.g. by a retry)
-		cancelConnection(sub)
-		return errSubscriptionRemoved
+		return nil
 	}
 	if status.Convert(err).Code() == codes.Unauthenticated {
 		subToCancel, errSub := deleteSub(ctx, s.data.ID, "")
@@ -463,19 +494,17 @@ func (h *closeEventHandler) Error(err error) {
 	if errors.Is(err, context.Canceled) {
 		return
 	}
-	if !strings.Contains(err.Error(), "transport is closing") {
-		// the handler runs in the goroutine of the connection: the connection is closed without waiting for it
-		if conn := h.data.detachRemoved(); conn != nil {
-			if _, errC := conn.Cancel(); errC != nil {
-				log.Debugf("cannot cancel the connection of subscription %v: %v", data.ID, errC)
-			}
-		}
-		sub, errSub := h.deleteSub(h.ctx, data.ID, "")
-		if errSub == nil {
-			if err2 := cancelSubscription(h.ctx, h.emitEvent, sub); err2 != nil {
-				log.Errorf("cannot cancel subscription %v: %w", sub.ID, err2)
-			}
-		}
+	if strings.Contains(err.Error(), "transport is closing") {
+		// the connection is dead, Run connects the subscription again
+		cancelConnectionNoWait(h.data.clearConnection(), data.ID)
 		return
+	}
+	// the handler runs in the goroutine of the connection: the connection is closed without waiting for it
+	cancelConnectionNoWait(h.data.detachRemoved(), data.ID)
+	sub, errSub := h.deleteSub(h.ctx, data.ID, "")
+	if errSub == nil {
+		if err2 := cancelSubscription(h.ctx, h.emitEvent, sub); err2 != nil {
+			log.Errorf("cannot cancel subscription %v: %w", sub.ID, err2)
+		}
 	}
 }

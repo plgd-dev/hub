@@ -13,6 +13,7 @@ import (
 	"github.com/plgd-dev/hub/v2/pkg/log"
 	"github.com/plgd-dev/hub/v2/pkg/net/grpc"
 	kitSync "github.com/plgd-dev/kit/v2/sync"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 type SubscriptionManager struct {
@@ -145,6 +146,12 @@ func (s *SubscriptionManager) PullOut(ctx context.Context, id, href string) (sto
 	// a connection created after this point (e.g. by a retry in Run) is closed by Connect
 	subscription := subData.markRemoved()
 	sub, err := s.store.PopSubscription(ctx, id)
+	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+		// the subscription is still stored: it stays active, so the removal can be retried
+		subData.restore()
+		s.subscriptions.LoadOrStore(id, subData)
+		return store.Subscription{}, err
+	}
 	if subscription != nil {
 		cancelConnection(subscription)
 	}

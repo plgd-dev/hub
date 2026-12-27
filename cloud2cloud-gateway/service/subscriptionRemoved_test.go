@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/events"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-gateway/store"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/mongo"
 )
 
 type fakeConnection struct {
@@ -26,7 +28,7 @@ func TestSubscriptionDataRemovedNotAttached(t *testing.T) {
 	c := &fakeConnection{}
 	require.Nil(t, s.markRemoved())
 	// a connection created after the removal is not attached
-	require.False(t, s.attach(c))
+	require.ErrorIs(t, s.attach(c), errSubscriptionRemoved)
 	require.Nil(t, s.Subscription())
 	err := s.Connect(context.Background(), nil, func(context.Context, string, string) (store.Subscription, error) {
 		return store.Subscription{}, nil
@@ -37,7 +39,7 @@ func TestSubscriptionDataRemovedNotAttached(t *testing.T) {
 func TestSubscriptionDataMarkRemovedReturnsConnection(t *testing.T) {
 	s := &SubscriptionData{}
 	c := &fakeConnection{}
-	require.True(t, s.attach(c))
+	require.NoError(t, s.attach(c))
 	require.Equal(t, Subscription(c), s.markRemoved())
 	cancelConnection(c)
 	require.True(t, c.canceled)
@@ -46,7 +48,7 @@ func TestSubscriptionDataMarkRemovedReturnsConnection(t *testing.T) {
 func TestCloseEventHandlerErrorDoesNotWaitForItsConnection(t *testing.T) {
 	s := &SubscriptionData{}
 	c := &blockingConnection{}
-	require.True(t, s.attach(c))
+	require.NoError(t, s.attach(c))
 	var deleted bool
 	h := closeEventHandler{
 		ctx:  context.Background(),
@@ -78,4 +80,72 @@ func (c *blockingConnection) Cancel() (func(), error) {
 	return func() {
 		select {}
 	}, nil
+}
+
+func TestSubscriptionDataSecondConnectionNotAttached(t *testing.T) {
+	s := &SubscriptionData{}
+	require.NoError(t, s.attach(&fakeConnection{}))
+	require.ErrorIs(t, s.attach(&fakeConnection{}), errAlreadyConnected)
+}
+
+func TestCloseEventHandlerTransportClosingKeepsSubscription(t *testing.T) {
+	s := &SubscriptionData{}
+	c := &blockingConnection{}
+	require.NoError(t, s.attach(c))
+	h := closeEventHandler{
+		ctx:  context.Background(),
+		data: s,
+		deleteSub: func(context.Context, string, string) (store.Subscription, error) {
+			require.FailNow(t, "the subscription must not be removed")
+			return store.Subscription{}, nil
+		},
+	}
+	h.Error(errors.New("rpc error: code = Unavailable desc = transport is closing"))
+	// the subscription is not connected, so Run connects it again
+	require.Nil(t, s.Subscription())
+	require.False(t, s.isRemoved())
+	require.True(t, c.canceled)
+}
+
+func TestSubscriptionDataRestore(t *testing.T) {
+	s := &SubscriptionData{}
+	s.markRemoved()
+	s.restore()
+	require.False(t, s.isRemoved())
+	require.NoError(t, s.attach(&fakeConnection{}))
+}
+
+type popFailingStore struct {
+	store.Store
+	err error
+}
+
+func (s *popFailingStore) PopSubscription(context.Context, string) (store.Subscription, error) {
+	return store.Subscription{}, s.err
+}
+
+func TestPullOutKeepsSubscriptionWhenDeletionFails(t *testing.T) {
+	st := &popFailingStore{err: errors.New("store unavailable")}
+	m := NewSubscriptionManager(context.Background(), st, nil, time.Second, nil, "")
+	m.storeToSubs(store.Subscription{ID: "sub"})
+	raw, ok := m.subscriptions.Load("sub")
+	require.True(t, ok)
+	c := &fakeConnection{}
+	require.NoError(t, raw.(*SubscriptionData).attach(c))
+
+	_, err := m.PullOut(context.Background(), "sub", "")
+	require.Error(t, err)
+	// the subscription stays active, the removal can be retried
+	_, ok = m.Load("sub")
+	require.True(t, ok)
+	require.False(t, c.canceled)
+	require.False(t, raw.(*SubscriptionData).isRemoved())
+
+	// the subscription is removed when the record does not exist anymore
+	st.err = mongo.ErrNoDocuments
+	_, err = m.PullOut(context.Background(), "sub", "")
+	require.Error(t, err)
+	_, ok = m.Load("sub")
+	require.False(t, ok)
+	require.True(t, c.canceled)
 }
