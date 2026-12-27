@@ -76,6 +76,8 @@ func TestDestinationPolicyCheckAddr(t *testing.T) {
 		{name: "nat64 private", policy: defaultPolicy, addr: "64:ff9b::a00:1", wantErr: true},
 		{name: "nat64 public", policy: defaultPolicy, addr: "64:ff9b::808:808"},
 		{name: "6to4 loopback", policy: defaultPolicy, addr: "2002:7f00:1::1", wantErr: true},
+		{name: "6to4 public", policy: defaultPolicy, addr: "2002:808:808::1", wantErr: true},
+		{name: "allowed 6to4 network", policy: mustDestinationPolicy(t, DestinationConfig{AllowedNetworks: []string{"2002::/16"}}), addr: "2002:808:808::1"},
 		{name: "teredo", policy: defaultPolicy, addr: "2001:0:4136:e378:8000:63bf:3fff:fdd2", wantErr: true},
 		{name: "site-local", policy: defaultPolicy, addr: "fec0::1", wantErr: true},
 		{name: "local-use nat64", policy: defaultPolicy, addr: "64:ff9b:1::a00:1", wantErr: true},

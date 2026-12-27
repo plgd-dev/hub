@@ -35,6 +35,7 @@ var deniedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("100::/64"),        // discard-only
 	netip.MustParsePrefix("100:0:0:1::/64"),  // dummy prefix
 	netip.MustParsePrefix("2001::/32"),       // Teredo tunneling
+	netip.MustParsePrefix("2002::/16"),       // 6to4 (deprecated), relays are not trusted
 	netip.MustParsePrefix("fec0::/10"),       // site-local (deprecated)
 	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use IPv4/IPv6 translation
 	netip.MustParsePrefix("::ffff:0:0:0/96"), // IPv4-translated
@@ -44,11 +45,8 @@ var deniedPrefixes = []netip.Prefix{
 	netip.MustParsePrefix("5f00::/16"),       // segment routing (SRv6) SIDs
 }
 
-// IPv6 prefixes that embed an IPv4 address; the embedded address is checked too.
-var (
-	nat64Prefix  = netip.MustParsePrefix("64:ff9b::/96")
-	sixToFourPfx = netip.MustParsePrefix("2002::/16")
-)
+// IPv6 prefix that embeds an IPv4 address; the embedded address is checked too.
+var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
 
 // destinationPolicy decides whether events may be delivered to an events URL.
 type destinationPolicy struct {
@@ -138,14 +136,11 @@ func embeddedIPv4(ip netip.Addr) (netip.Addr, bool) {
 	if !ip.Is6() {
 		return netip.Addr{}, false
 	}
-	b := ip.As16()
-	switch {
-	case nat64Prefix.Contains(ip):
-		return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
-	case sixToFourPfx.Contains(ip):
-		return netip.AddrFrom4([4]byte{b[2], b[3], b[4], b[5]}), true
+	if !nat64Prefix.Contains(ip) {
+		return netip.Addr{}, false
 	}
-	return netip.Addr{}, false
+	b := ip.As16()
+	return netip.AddrFrom4([4]byte{b[12], b[13], b[14], b[15]}), true
 }
 
 // control is used as net.Dialer.Control: it runs after the host name is
