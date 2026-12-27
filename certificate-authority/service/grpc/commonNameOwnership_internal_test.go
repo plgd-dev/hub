@@ -202,6 +202,29 @@ func (o *ownershipTest) expireDevice(deviceID string) {
 	}
 }
 
+type ownershipStep struct {
+	owner      string
+	commonName string
+	wantErr    bool
+}
+
+// run signs the setup requests, expires the records of the device and checks
+// the results of the steps.
+func (o *ownershipTest) run(setup, steps []ownershipStep, expiredDeviceID string) {
+	for _, st := range setup {
+		require.NoError(o.t, o.sign(st.owner, st.commonName))
+	}
+	o.expireDevice(expiredDeviceID)
+	for _, st := range steps {
+		err := o.sign(st.owner, st.commonName)
+		if st.wantErr {
+			require.Error(o.t, err)
+			continue
+		}
+		require.NoError(o.t, err)
+	}
+}
+
 func TestSignCommonNameOwnership(t *testing.T) {
 	const victim = "victim-user"
 	const attacker = "attacker-user"
@@ -211,11 +234,7 @@ func TestSignCommonNameOwnership(t *testing.T) {
 	freeDeviceID := uuid.NewString()
 	expiredDeviceID := uuid.NewString()
 
-	type step struct {
-		owner      string
-		commonName string
-		wantErr    bool
-	}
+	type step = ownershipStep
 	tests := []struct {
 		name  string
 		setup []step
@@ -296,19 +315,7 @@ func TestSignCommonNameOwnership(t *testing.T) {
 	for _, tt := range tests {
 		for fnName, fn := range testSignFuncs {
 			t.Run(tt.name+"/"+fnName, func(t *testing.T) {
-				o := newOwnershipTest(t, fn)
-				for _, st := range tt.setup {
-					require.NoError(t, o.sign(st.owner, st.commonName))
-				}
-				o.expireDevice(expiredDeviceID)
-				for _, st := range tt.steps {
-					err := o.sign(st.owner, st.commonName)
-					if st.wantErr {
-						require.Error(t, err)
-						continue
-					}
-					require.NoError(t, err)
-				}
+				newOwnershipTest(t, fn).run(tt.setup, tt.steps, expiredDeviceID)
 			})
 		}
 	}
