@@ -221,11 +221,12 @@ func (RequestHandle) DefaultHandler(_ context.Context, req *mux.Message, _ *Sess
 const clientKey = "client"
 
 func (server *Service) getVerifiedPeer(ctx context.Context, conn net.Conn) *VerifiedPeer {
-	var certRaw []byte
+	// the certificates presented by the peer, in the order passed to VerifyPeerCertificate
+	var rawCerts [][]byte
 	switch tlsCon := conn.(type) {
 	case *tls.Conn:
-		if len(tlsCon.ConnectionState().PeerCertificates) > 0 {
-			certRaw = tlsCon.ConnectionState().PeerCertificates[0].Raw
+		for _, c := range tlsCon.ConnectionState().PeerCertificates {
+			rawCerts = append(rawCerts, c.Raw)
 		}
 	case *dtls.Conn:
 		if err := tlsCon.HandshakeContext(ctx); err != nil {
@@ -238,18 +239,16 @@ func (server *Service) getVerifiedPeer(ctx context.Context, conn net.Conn) *Veri
 			server.logger.With(remoterAddr, conn.RemoteAddr().String()).Errorf("cannot get connection state")
 			return nil
 		}
-		if len(cs.PeerCertificates) > 0 {
-			certRaw = cs.PeerCertificates[0]
-		}
+		rawCerts = cs.PeerCertificates
 	default:
 		server.logger.With(remoterAddr, conn.RemoteAddr().String()).Errorf("unknown connection type: %T", conn)
 		return nil
 	}
-	if len(certRaw) == 0 {
+	if len(rawCerts) == 0 || len(rawCerts[0]) == 0 {
 		server.logger.With(remoterAddr, conn.RemoteAddr().String()).Debugf("cannot get verified chain: peer certificates are empty")
 		return nil
 	}
-	if peer := loadVerifiedPeer(server.authHandler.GetChainsCache(), certRaw); peer != nil {
+	if peer := loadVerifiedPeer(server.authHandler.GetChainsCache(), rawCerts); peer != nil {
 		return peer
 	}
 	server.logger.With(remoterAddr, conn.RemoteAddr().String()).Debugf("cannot get verified chain: it is not set")

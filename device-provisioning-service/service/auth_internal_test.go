@@ -17,14 +17,19 @@ func TestLoadVerifiedChains(t *testing.T) {
 	peer := &VerifiedPeer{Chains: [][]*x509.Certificate{{device.cert, root.cert}}, GroupIDs: []string{"group"}}
 
 	c := cache.NewCache[[sha256.Size]byte, *VerifiedPeer]()
-	c.LoadOrStore(chainsCacheKey(device.cert.Raw), cache.NewElement(peer, time.Now().Add(time.Minute), nil))
+	presented := [][]byte{device.cert.Raw, root.cert.Raw}
+	c.LoadOrStore(chainsCacheKey(presented), cache.NewElement(peer, time.Now().Add(time.Minute), nil))
 	// entry stored under the key of another certificate must not be returned for it
-	c.LoadOrStore(chainsCacheKey(otherDevice.cert.Raw), cache.NewElement(peer, time.Now().Add(time.Minute), nil))
+	c.LoadOrStore(chainsCacheKey([][]byte{otherDevice.cert.Raw}), cache.NewElement(peer, time.Now().Add(time.Minute), nil))
 
-	require.Equal(t, peer, loadVerifiedPeer(c, device.cert.Raw))
-	require.Nil(t, loadVerifiedPeer(c, otherDevice.cert.Raw))
-	require.Nil(t, loadVerifiedPeer(c, root.cert.Raw))
-	require.NotEqual(t, chainsCacheKey(device.cert.Raw), chainsCacheKey(otherDevice.cert.Raw))
+	require.Equal(t, peer, loadVerifiedPeer(c, presented))
+	require.Nil(t, loadVerifiedPeer(c, [][]byte{otherDevice.cert.Raw}))
+	require.Nil(t, loadVerifiedPeer(c, [][]byte{root.cert.Raw}))
+	require.Nil(t, loadVerifiedPeer(c, nil))
+	// the same leaf certificate presented with other certificates has another key
+	require.Nil(t, loadVerifiedPeer(c, [][]byte{device.cert.Raw}))
+	require.NotEqual(t, chainsCacheKey(presented), chainsCacheKey([][]byte{device.cert.Raw}))
+	require.NotEqual(t, chainsCacheKey([][]byte{device.cert.Raw, root.cert.Raw}), chainsCacheKey([][]byte{append(append([]byte{}, device.cert.Raw...), root.cert.Raw...)}))
 }
 
 func TestAppendChains(t *testing.T) {

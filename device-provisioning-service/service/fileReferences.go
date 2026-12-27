@@ -82,6 +82,18 @@ func (a FileReferenceAllowlist) CheckEnrollmentGroup(g *pb.EnrollmentGroup) erro
 	return a.check(fileReferenceRecord{kind: fileReferenceEnrollmentGroup, owner: g.GetOwner(), id: g.GetId()}, g.FileReferences())
 }
 
+// CheckEnrollmentGroupAttestation returns an error if the attestation certificate chain of the enrollment group is a
+// file reference that is not set by the service configuration for the enrollment group.
+func (a FileReferenceAllowlist) CheckEnrollmentGroupAttestation(g *pb.EnrollmentGroup) error {
+	var refs []pb.FileReference
+	for _, r := range g.FileReferences() {
+		if r.Field == pb.FileReferenceFieldAttestationCertificateChain {
+			refs = append(refs, r)
+		}
+	}
+	return a.check(fileReferenceRecord{kind: fileReferenceEnrollmentGroup, owner: g.GetOwner(), id: g.GetId()}, refs)
+}
+
 // CheckHub returns an error if a file reference of the hub is not set by the service configuration for the hub.
 func (a FileReferenceAllowlist) CheckHub(h *pb.Hub) error {
 	return a.check(fileReferenceRecord{kind: fileReferenceHub, owner: h.GetOwner(), id: h.GetId()}, h.FileReferences())

@@ -60,6 +60,15 @@ func TestFileReferenceAllowlist(t *testing.T) {
 	// records with inline data only
 	require.NoError(t, a.CheckEnrollmentGroup(&pb.EnrollmentGroup{Id: uuid.NewString(), Owner: "owner"}))
 
+	// another file of the pre-shared key: only the attestation certificate chain is allowed
+	pskEg := proto.Clone(eg).(*pb.EnrollmentGroup)
+	pskEg.PreSharedKey = otherFile
+	require.Error(t, a.CheckEnrollmentGroup(pskEg))
+	require.NoError(t, a.CheckEnrollmentGroupAttestation(pskEg))
+	chainEg := proto.Clone(eg).(*pb.EnrollmentGroup)
+	chainEg.GetAttestationMechanism().GetX509().CertificateChain = otherFile
+	require.Error(t, a.CheckEnrollmentGroupAttestation(chainEg))
+
 	// the same files in a record that is not in the configuration file
 	otherEg := proto.Clone(eg).(*pb.EnrollmentGroup)
 	otherEg.Id = uuid.NewString()

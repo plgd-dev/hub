@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"math/big"
 	"testing"
 	"time"
@@ -99,6 +100,31 @@ func TestSelectEnrollmentGroupOnlyVerified(t *testing.T) {
 	_, ok, err = selectEnrollmentGroup(chains, []*EnrollmentGroup{byRoot, other}, []string{byRoot.GetId()})
 	require.Error(t, err)
 	require.False(t, ok)
+}
+
+func TestSelectEnrollmentGroupFileReferenceNotAllowed(t *testing.T) {
+	root := newTestCert(t, "root", true, nil)
+	intermediate := newTestCert(t, "intermediate", true, &root)
+	device := newTestCert(t, "device", false, &intermediate)
+	chains := [][]*x509.Certificate{{device.cert, intermediate.cert, root.cert}}
+	byRoot := newTestEnrollmentGroup("a-root", "owner", root.cert)
+	byIntermediate := newTestEnrollmentGroup("b-intermediate", "owner", intermediate.cert)
+	byIntermediate.fileReferenceErr = errors.New("preSharedKey - file paths are supported only for records from the configuration file")
+	verified := []string{byRoot.GetId(), byIntermediate.GetId()}
+
+	// the most specific group has a file reference that is not allowed, the less specific group is not used
+	got, ok, err := selectEnrollmentGroup(chains, []*EnrollmentGroup{byRoot, byIntermediate}, verified)
+	require.Error(t, err)
+	require.False(t, ok)
+	require.Nil(t, got)
+
+	// a less specific group with a file reference that is not allowed does not prevent the selection
+	byRoot.fileReferenceErr = byIntermediate.fileReferenceErr
+	byIntermediate.fileReferenceErr = nil
+	got, ok, err = selectEnrollmentGroup(chains, []*EnrollmentGroup{byRoot, byIntermediate}, verified)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, byIntermediate.GetId(), got.GetId())
 }
 
 func TestSelectEnrollmentGroup(t *testing.T) {

@@ -39,9 +39,12 @@ func (h *Hub) FileReferences() []FileReference {
 }
 
 // FileReferences returns all fields of the enrollment group that reference a file instead of carrying data: URIs.
+// FileReferenceFieldAttestationCertificateChain is the field of the attestation certificate chain of an enrollment group.
+const FileReferenceFieldAttestationCertificateChain = "attestationMechanism.x509.certificateChain"
+
 func (c *EnrollmentGroup) FileReferences() []FileReference {
 	var refs []FileReference
-	refs = appendFileReference(refs, "attestationMechanism.x509.certificateChain", c.GetAttestationMechanism().GetX509().GetCertificateChain())
+	refs = appendFileReference(refs, FileReferenceFieldAttestationCertificateChain, c.GetAttestationMechanism().GetX509().GetCertificateChain())
 	return appendFileReference(refs, "preSharedKey", c.GetPreSharedKey())
 }
 

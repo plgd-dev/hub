@@ -20,6 +20,9 @@ type EnrollmentGroup struct {
 	*pb.EnrollmentGroup
 	AttestationMechanismX509CertificateChain []*x509.Certificate
 	expireAt                                 atomic.Pointer[time.Time]
+	// fileReferenceErr is set if a file reference of the group (other than the attestation certificate chain) is not
+	// allowed: the group takes part in the verification and the selection, but a device is not provisioned by it
+	fileReferenceErr error
 }
 
 type enrollmentGroupsElement = sync.Map // map[EnrollmentGroup.Id]*EnrollmentGroup
@@ -119,9 +122,13 @@ func (c *EnrollmentGroupsCache) Close() {
 }
 
 func (c *EnrollmentGroupsCache) newEnrollmentGroup(g *pb.EnrollmentGroup) (*EnrollmentGroup, error) {
-	if err := c.fileRefs.CheckEnrollmentGroup(g); err != nil {
+	// the attestation certificate chain of a file that is not allowed is not read, the group cannot verify a device
+	if err := c.fileRefs.CheckEnrollmentGroupAttestation(g); err != nil {
 		return nil, err
 	}
+	// a group with another file reference that is not allowed stays a candidate, so a less specific group (e.g. of
+	// another owner) is not selected instead of it
+	fileReferenceErr := c.fileRefs.CheckEnrollmentGroup(g)
 	var attestationMechanismX509CertificateChain []*x509.Certificate
 	if g.GetAttestationMechanism().GetX509().GetCertificateChain() != "" {
 		var err error
@@ -133,6 +140,7 @@ func (c *EnrollmentGroupsCache) newEnrollmentGroup(g *pb.EnrollmentGroup) (*Enro
 	return &EnrollmentGroup{
 		EnrollmentGroup:                          g,
 		AttestationMechanismX509CertificateChain: attestationMechanismX509CertificateChain,
+		fileReferenceErr:                         fileReferenceErr,
 	}, nil
 }
 
@@ -193,7 +201,8 @@ func issuerNamesOfChains(chains [][]*x509.Certificate) []string {
 // of one owner, the most specific one (over all chains) is selected, and for equally specific groups the group with
 // the lowest ID, so the result depends neither on the order of the groups nor on the order of the chains.
 // Only a group whose trust configuration verified the device certificate (verifiedGroupIDs) is selected, all
-// matching groups are used to detect a conflict of owners.
+// matching groups are used to detect a conflict of owners. If the selected group has a file reference that is not
+// allowed, an error is returned: a less specific group is not used instead of it.
 func selectEnrollmentGroup(chains [][]*x509.Certificate, groups []*EnrollmentGroup, verifiedGroupIDs []string) (*EnrollmentGroup, bool, error) {
 	var selected *EnrollmentGroup
 	selectedDepth := 0
@@ -221,6 +230,9 @@ func selectEnrollmentGroup(chains [][]*x509.Certificate, groups []*EnrollmentGro
 	if len(matchedGroups) > 1 {
 		log.Warnf("certificate chain matches enrollment groups of several owners %v, the device cannot be provisioned until the conflict is resolved", matchedGroups)
 		return nil, false, errors.New("certificate chain matches enrollment groups of several owners")
+	}
+	if selected != nil && selected.fileReferenceErr != nil {
+		return nil, false, fmt.Errorf("enrollment group %v: %w", selected.GetId(), selected.fileReferenceErr)
 	}
 	return selected, selected != nil, nil
 }

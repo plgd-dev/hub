@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/binary"
 	"errors"
 	"slices"
 	"time"
@@ -29,22 +30,37 @@ type VerifiedPeer struct {
 	GroupIDs []string
 }
 
-// ChainsCache stores the verified peers by the SHA-256 digest of the peer certificate.
+// ChainsCache stores the verified peers by the SHA-256 digest of all certificates presented by the peer.
 type ChainsCache = cache.Cache[[sha256.Size]byte, *VerifiedPeer]
 
-func chainsCacheKey(certRaw []byte) [sha256.Size]byte {
-	return sha256.Sum256(certRaw)
+// chainsCacheKey returns the key of the certificates presented by the peer (the leaf certificate first). A handshake
+// that presents other intermediate certificates for the same leaf certificate has another key, so it does not replace
+// the verified peer of another handshake.
+func chainsCacheKey(rawCerts [][]byte) [sha256.Size]byte {
+	h := sha256.New()
+	for _, raw := range rawCerts {
+		var l [8]byte
+		binary.BigEndian.PutUint64(l[:], uint64(len(raw)))
+		_, _ = h.Write(l[:])
+		_, _ = h.Write(raw)
+	}
+	var key [sha256.Size]byte
+	copy(key[:], h.Sum(nil))
+	return key
 }
 
-// loadVerifiedPeer returns the verified peer stored for the peer certificate.
-// The stored leaf certificate must be equal to the peer certificate.
-func loadVerifiedPeer(c *ChainsCache, certRaw []byte) *VerifiedPeer {
-	v := c.Load(chainsCacheKey(certRaw))
+// loadVerifiedPeer returns the verified peer stored for the certificates presented by the peer.
+// The stored leaf certificate must be equal to the leaf certificate of the peer.
+func loadVerifiedPeer(c *ChainsCache, rawCerts [][]byte) *VerifiedPeer {
+	if len(rawCerts) == 0 {
+		return nil
+	}
+	v := c.Load(chainsCacheKey(rawCerts))
 	if v == nil {
 		return nil
 	}
 	peer := v.Data()
-	if peer == nil || len(peer.Chains) == 0 || len(peer.Chains[0]) == 0 || !bytes.Equal(peer.Chains[0][0].Raw, certRaw) {
+	if peer == nil || len(peer.Chains) == 0 || len(peer.Chains[0]) == 0 || !bytes.Equal(peer.Chains[0][0].Raw, rawCerts[0]) {
 		return nil
 	}
 	return peer
@@ -150,7 +166,7 @@ func (d DefaultAuthHandler) VerifyPeerCertificate(rawCerts [][]byte, _ [][]*x509
 		return pkgX509.NewError([][]*x509.Certificate{certs}, errors.New("untrusted certificate"))
 	}
 	peer := &VerifiedPeer{Chains: verifiedChains, GroupIDs: verifiedGroupIDs}
-	d.chainsCache.Store(chainsCacheKey(certs[0].Raw), cache.NewElement(peer, time.Now().Add(d.config.APIs.COAP.InactivityMonitor.Timeout), nil))
+	d.chainsCache.Store(chainsCacheKey(rawCerts), cache.NewElement(peer, time.Now().Add(d.config.APIs.COAP.InactivityMonitor.Timeout), nil))
 	return nil
 }
 
