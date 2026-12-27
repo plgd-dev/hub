@@ -66,7 +66,7 @@ func (h *ResourceUpdater) getConditions(ctx context.Context, owner, deviceID, re
 			return fmt.Errorf("cannot get condition: %w", errG)
 		}
 		if !eval(c) {
-			h.logger.Debugf("condition(%v) skipped", c)
+			h.logger.Debugf("condition(id:%v) skipped", c.GetId())
 			return nil
 		}
 		conditions = append(conditions, c.Clone())
@@ -125,11 +125,11 @@ func (h *ResourceUpdater) getConfigurationsByConditions(ctx context.Context, own
 	for _, c := range conditions {
 		confID := c.GetConfigurationId()
 		if confID == "" {
-			h.logger.Warnf("invalid condition(%v)", c)
+			h.logger.Warnf("invalid condition(id:%v): configuration id is not set", c.GetId())
 			continue
 		}
 		if c.GetApiAccessToken() == "" {
-			h.logger.Warnf("skipping condition(%v) with no token", c)
+			h.logger.Warnf("skipping condition(id:%v) with no token", c.GetId())
 			continue
 		}
 		confConditions := confsToConditions[confID]
