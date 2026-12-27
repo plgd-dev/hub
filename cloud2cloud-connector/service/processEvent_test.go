@@ -3,6 +3,7 @@ package service
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -196,15 +197,24 @@ func TestBindSubscriptionConcurrentEvents(t *testing.T) {
 	rh.subManager.cache.LoadOrStore("pending", cache.NewElement(pending, time.Now().Add(time.Minute), nil))
 
 	// all events received concurrently with the first event are accepted
+	// all events find the pending subscription before any of them binds it, so all but one bind finds the pending
+	// entry removed by another event
 	const n = 16
 	var wg sync.WaitGroup
+	var looked sync.WaitGroup
+	looked.Add(n)
 	errs := make(chan error, n)
 	for range n {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			subData, isPending, err := rh.subManager.lookupSubscriptionData("new", "pending")
-			if err == nil && isPending {
+			looked.Done()
+			looked.Wait()
+			if err == nil && !isPending {
+				err = errors.New("the subscription is not pending")
+			}
+			if err == nil {
 				_, err = rh.subManager.bindSubscription(subData, "new", "pending")
 			}
 			errs <- err

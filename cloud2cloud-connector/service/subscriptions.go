@@ -239,7 +239,9 @@ func (s *SubscriptionManager) withdrawPending(correlationID string) {
 	s.cache.Delete(correlationID)
 }
 
-// confirmSubscription checks that a bound subscription was not canceled while its event was received.
+// confirmSubscription checks that a bound subscription was not canceled while its event was received. An event that
+// is confirmed is processed also if the subscription is canceled meanwhile (e.g. while the tokens are refreshed): the
+// cancellation is not serialized with the processing of events that were already accepted.
 func (s *SubscriptionManager) confirmSubscription(subData SubscriptionData) error {
 	current, ok := s.store.LoadSubscription(subData.subscription.ID)
 	if !ok || current.subscription.CorrelationID != subData.subscription.CorrelationID {
