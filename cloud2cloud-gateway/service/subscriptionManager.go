@@ -148,11 +148,14 @@ func (s *SubscriptionManager) PullOut(ctx context.Context, id, href string) (sto
 	sub, err := s.store.PopSubscription(ctx, id)
 	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
 		// the subscription is still stored: it stays active, so the removal can be retried
-		subData.restore()
-		if _, loaded := s.subscriptions.LoadOrStore(id, subData); loaded && subscription != nil {
-			// another subscription with the ID was stored meanwhile
-			cancelConnection(subscription)
+		if _, loaded := s.subscriptions.LoadOrStore(id, subData); loaded {
+			// another subscription with the ID was stored meanwhile: this one stays removed
+			if conn := subData.detachRemoved(); conn != nil {
+				cancelConnection(conn)
+			}
+			return store.Subscription{}, err
 		}
+		subData.restore()
 		return store.Subscription{}, err
 	}
 	if subscription != nil {

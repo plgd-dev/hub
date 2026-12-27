@@ -104,6 +104,12 @@ func cancelConnectionNoWait(sub Subscription, subscriptionID string) {
 	}
 }
 
+func (s *SubscriptionData) isRejected(h *closeEventHandler) bool {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	return h.rejected
+}
+
 func (s *SubscriptionData) isRemoved() bool {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
@@ -124,6 +130,10 @@ func (s *SubscriptionData) attach(sub Subscription, h *closeEventHandler) error 
 		return errSubscriptionRemoved
 	}
 	if s.sub != nil {
+		if h != nil {
+			// the errors of the rejected connection do not remove the subscription
+			h.rejected = true
+		}
 		return errAlreadyConnected
 	}
 	if h != nil {
@@ -499,8 +509,9 @@ type closeEventHandler struct {
 
 	// conn is the attached connection of the handler, closed is set when the connection was closed (both guarded by
 	// the mutex of data)
-	conn   Subscription
-	closed bool
+	conn     Subscription
+	closed   bool
+	rejected bool
 }
 
 func (h *closeEventHandler) OnClose() {
@@ -513,6 +524,11 @@ func (h *closeEventHandler) Error(err error) {
 	data := h.data.Data()
 	log.Errorf("subscription %+v ends with error: %w", data, err)
 	if errors.Is(err, context.Canceled) {
+		h.data.releaseConnection(h)
+		return
+	}
+	if h.data.isRejected(h) {
+		// the error of a rejected second connection is not an error of the subscription
 		return
 	}
 	if strings.Contains(err.Error(), "transport is closing") {
