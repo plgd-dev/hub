@@ -142,16 +142,14 @@ func (s *SubscriptionManager) PullOut(ctx context.Context, id, href string) (sto
 		return store.Subscription{}, errors.New("not found")
 	}
 	subData := subDataRaw.(*SubscriptionData)
+	// a connection created after this point (e.g. by a retry in Run) is closed by Connect
+	subscription := subData.markRemoved()
 	sub, err := s.store.PopSubscription(ctx, id)
+	if subscription != nil {
+		cancelConnection(subscription)
+	}
 	if err != nil {
 		return store.Subscription{}, err
-	}
-	subscription := subData.Subscription()
-	if subscription != nil {
-		wait, err := subscription.Cancel()
-		if err == nil {
-			wait()
-		}
 	}
 	return sub, nil
 }

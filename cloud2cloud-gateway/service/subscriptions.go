@@ -22,14 +22,17 @@ type Subscription interface {
 	Cancel() (func(), error)
 }
 
+var errSubscriptionRemoved = errors.New("subscription was removed")
+
 type SubscriptionData struct {
 	incrementSubscriptionSequenceNumber func(ctx context.Context, subscriptionID string) (uint64, error)
 	setInitialized                      func(ctx context.Context, subscriptionID string) error
 	gwClient                            pb.GrpcGatewayClient
 
-	mutex sync.Mutex
-	sub   Subscription
-	data  store.Subscription
+	mutex   sync.Mutex
+	sub     Subscription
+	data    store.Subscription
+	removed bool
 }
 
 func (s *SubscriptionData) Subscription() Subscription {
@@ -48,6 +51,39 @@ func (s *SubscriptionData) Store(sub Subscription) {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	s.sub = sub
+}
+
+// markRemoved marks the subscription as removed and returns its connection. A connection which is created after the
+// removal is not attached.
+func (s *SubscriptionData) markRemoved() Subscription {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.removed = true
+	return s.sub
+}
+
+func (s *SubscriptionData) isRemoved() bool {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	return s.removed
+}
+
+// attach stores the connection unless the subscription was removed.
+func (s *SubscriptionData) attach(sub Subscription) bool {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	if s.removed {
+		return false
+	}
+	s.sub = sub
+	return true
+}
+
+func cancelConnection(sub Subscription) {
+	wait, err := sub.Cancel()
+	if err == nil {
+		wait()
+	}
 }
 
 func (s *SubscriptionData) detectDevicesState(ctx context.Context) (hasDevice, hasOnline, hasOffline bool, err error) {
@@ -338,6 +374,9 @@ func (s *SubscriptionData) createDeviceSubscription(ctx context.Context, emitEve
 }
 
 func (s *SubscriptionData) Connect(ctx context.Context, emitEvent emitEventFunc, deleteSub func(ctx context.Context, subID, href string) (store.Subscription, error)) error {
+	if s.isRemoved() {
+		return errSubscriptionRemoved
+	}
 	if s.Subscription() != nil {
 		return errors.New("is already connected")
 	}
@@ -362,8 +401,12 @@ func (s *SubscriptionData) Connect(ctx context.Context, emitEvent emitEventFunc,
 
 	sub, err := createSubscriptionFunc(ctx, emitEvent, &h)
 	if err == nil {
-		s.Store(sub)
-		return nil
+		if s.attach(sub) {
+			return nil
+		}
+		// the subscription was removed while the connection was created (e.g. by a retry)
+		cancelConnection(sub)
+		return errSubscriptionRemoved
 	}
 	if status.Convert(err).Code() == codes.Unauthenticated {
 		subToCancel, errSub := deleteSub(ctx, s.data.ID, "")
