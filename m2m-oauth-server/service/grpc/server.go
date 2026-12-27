@@ -71,7 +71,10 @@ func (s *M2MOAuthServiceServer) CreateToken(ctx context.Context, req *pb.CreateT
 	if clientCfg == nil {
 		return nil, status.Errorf(codes.Unauthenticated, "%v", errCannotCreateToken(fmt.Errorf("client(%v) not found", tokenReq.GetClientId())))
 	}
-	tokenReq.owner = clientCfg.Owner
+	if !clientCfg.JWTPrivateKey.Enabled {
+		// the owner of a client with jwtPrivateKey is taken from the validated client assertion
+		tokenReq.owner = clientCfg.Owner
+	}
 	if err := s.validateTokenRequest(ctx, clientCfg, &tokenReq); err != nil {
 		return nil, status.Errorf(codes.Unauthenticated, "%v", errCannotCreateToken(fmt.Errorf("invalid request: %w", err)))
 	}

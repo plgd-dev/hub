@@ -29,7 +29,7 @@ func New(serviceName string, config Config, s store.Store, ca *grpcService.Certi
 	if config.CRLEnabled {
 		whiteList = append(whiteList, pkgHttpJwt.RequestMatcher{
 			Method: http.MethodGet,
-			URI:    regexp.MustCompile(regexp.QuoteMeta(uri.SigningRevocationListBase) + `\/.*`),
+			URI:    regexp.MustCompile(regexp.QuoteMeta(uri.SigningRevocationListBase) + `\/[^\/]+`),
 		})
 	}
 
