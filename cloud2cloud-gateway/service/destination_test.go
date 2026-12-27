@@ -200,10 +200,11 @@ func TestEmitEventDestinationPolicy(t *testing.T) {
 	})
 
 	t.Run("redirect is not followed", func(t *testing.T) {
+		hits := internalHits.Load()
 		_, err := emitTestEvent(ctx, emit, redirect.URL+"/events")
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "302")
-		require.Equal(t, int32(1), internalHits.Load())
+		require.Equal(t, hits, internalHits.Load())
 	})
 
 	t.Run("error body is limited", func(t *testing.T) {

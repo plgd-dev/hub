@@ -1024,7 +1024,7 @@ cat /configs/cloud2cloud-gateway.yaml |
   .clients.resourceAggregate.grpc.address = \"${RESOURCE_AGGREGATE_ADDRESS}\" |
   .clients.storage.mongoDB.uri = \"${MONGODB_URI}\" |
   .clients.subscription.http.tls.useSystemCAPool = true |
-  .clients.subscription.http.destination.allowHTTP = ${CLOUD2CLOUD_GATEWAY_EVENTS_ALLOW_HTTP} |
+  .clients.subscription.http.destination.allowHTTP = (strenv(CLOUD2CLOUD_GATEWAY_EVENTS_ALLOW_HTTP) == \"true\") |
   .clients.subscription.http.destination.allowedNetworks = (strenv(CLOUD2CLOUD_GATEWAY_EVENTS_ALLOWED_NETWORKS) | split(\",\") | map(select(. != \"\")))
 " - > /data/cloud2cloud-gateway.yaml
 fi
