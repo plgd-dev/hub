@@ -251,6 +251,7 @@ func (s *Store) LoadSubscriptions(ctx context.Context, query store.SubscriptionQ
 
 type subscriptionIterator struct {
 	iter *mongo.Cursor
+	err  error
 }
 
 func convertToSubscription(sub DBSub) (s store.Subscription) {
@@ -278,6 +279,7 @@ func (i *subscriptionIterator) Next(ctx context.Context, s *store.Subscription) 
 
 	err := i.iter.Decode(&sub)
 	if err != nil {
+		i.err = err
 		return false
 	}
 	*s = convertToSubscription(sub)
@@ -285,5 +287,8 @@ func (i *subscriptionIterator) Next(ctx context.Context, s *store.Subscription) 
 }
 
 func (i *subscriptionIterator) Err() error {
+	if i.err != nil {
+		return i.err
+	}
 	return i.iter.Err()
 }

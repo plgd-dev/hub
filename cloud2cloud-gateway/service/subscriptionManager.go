@@ -167,6 +167,8 @@ func (s *SubscriptionManager) PullOut(ctx context.Context, id, href string) (sto
 	return sub, nil
 }
 
+const subscriptionCheckTimeout = 10 * time.Second
+
 type subscriptionExistsHandler struct {
 	exists bool
 }
@@ -181,6 +183,9 @@ func (h *subscriptionExistsHandler) Handle(ctx context.Context, iter store.Subsc
 // record was deleted, but the result was not decoded or the response was lost). It returns true if it cannot be
 // determined.
 func (s *SubscriptionManager) subscriptionMayBeStored(ctx context.Context, id string) bool {
+	// the context of the deletion may already be done (e.g. the client disconnected), so the check uses its own deadline
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), subscriptionCheckTimeout)
+	defer cancel()
 	var h subscriptionExistsHandler
 	if err := s.store.LoadSubscriptions(ctx, store.SubscriptionQuery{SubscriptionID: id}, &h); err != nil {
 		log.Debugf("cannot check the record of subscription %v: %v", id, err)

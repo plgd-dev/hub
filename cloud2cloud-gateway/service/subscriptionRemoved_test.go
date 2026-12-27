@@ -144,6 +144,9 @@ func (it *subscriptionIter) Err() error {
 }
 
 func (s *popFailingStore) LoadSubscriptions(ctx context.Context, query store.SubscriptionQuery, h store.SubscriptionHandler) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	it := &subscriptionIter{}
 	if !s.deleted {
 		it.subs = append(it.subs, store.Subscription{ID: query.SubscriptionID})
@@ -194,6 +197,26 @@ func TestPullOutRecordDeletedDespiteError(t *testing.T) {
 	require.False(t, ok)
 	require.True(t, c.canceled)
 	require.True(t, raw.(*SubscriptionData).isRemoved())
+}
+
+func TestPullOutRecordDeletedRequestCanceled(t *testing.T) {
+	// the record was deleted, but the request was canceled before the result arrived
+	st := &popFailingStore{err: context.Canceled, deleted: true}
+	m := NewSubscriptionManager(context.Background(), st, nil, time.Second, nil, "")
+	m.storeToSubs(store.Subscription{ID: "sub"})
+	raw, ok := m.subscriptions.Load("sub")
+	require.True(t, ok)
+	c := &fakeConnection{}
+	require.NoError(t, raw.(*SubscriptionData).attach(c, nil))
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	_, err := m.PullOut(ctx, "sub", "")
+	require.Error(t, err)
+	// the check of the record does not use the canceled context: the subscription is removed
+	_, ok = m.Load("sub")
+	require.False(t, ok)
+	require.True(t, c.canceled)
 }
 
 func TestCloseEventHandlerTerminalErrorBeforeAttach(t *testing.T) {
