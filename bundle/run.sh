@@ -1054,7 +1054,7 @@ if [ "${OVERRIDE_FILES}" = "true" ] || [ ! -f "/data/cloud2cloud-connector.yaml"
 cat /configs/cloud2cloud-connector.yaml | yq e "\
   .log.level = \"${LOG_LEVEL}\" |
   .apis.http.address = \"${CLOUD2CLOUD_CONNECTOR_ADDRESS}\" |
-  .apis.http.authorization.ownerClaim = \"${OWNER_CLAIM}\" |
+  .apis.http.authorization.ownerClaim = strenv(OWNER_CLAIM) |
   .apis.http.authorization.audience = \"${SERVICE_OAUTH_AUDIENCE}\" |
   .apis.http.authorization.http.tls.useSystemCAPool = true |
   .apis.http.authorization.authority = \"https://${OAUTH_ENDPOINT}\" |
@@ -1078,9 +1078,14 @@ cat /configs/cloud2cloud-connector.yaml | yq e "\
   .clients.storage.mongoDB.uri = \"${MONGODB_URI}\"
 " - > /data/cloud2cloud-connector.yaml
 fi
-## the owner claim of the linked accounts must be the owner claim of the hub, also in a configuration stored by an
-## older version (it used the default "sub")
-yq -i e ".apis.http.authorization.ownerClaim = strenv(OWNER_CLAIM)" /data/cloud2cloud-connector.yaml
+## the owner claim of the linked accounts must be the owner claim used by the hub (identity-store), also in a
+## configuration stored by an older version (it used the default "sub")
+HUB_OWNER_CLAIM=$(yq e '.apis.grpc.authorization.ownerClaim // ""' /data/identity-store.yaml)
+if [ -z "${HUB_OWNER_CLAIM}" ]; then
+  HUB_OWNER_CLAIM="${OWNER_CLAIM}"
+fi
+export HUB_OWNER_CLAIM
+yq -i e ".apis.http.authorization.ownerClaim = strenv(HUB_OWNER_CLAIM)" /data/cloud2cloud-connector.yaml
 
 echo "starting cloud2cloud-connector"
 cloud2cloud-connector --config=/data/cloud2cloud-connector.yaml >$LOGS_PATH/cloud2cloud-connector.log 2>&1 &

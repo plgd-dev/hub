@@ -42,7 +42,7 @@ func TestUpdateDeviceResourceResponseBody(t *testing.T) {
 	// the update was applied by the linked cloud, only its response is too large
 	size.Store(maxLinkedCloudResponseBodySize + 1)
 	_, content, status, err = updateDeviceResource(context.Background(), noop.NewTracerProvider(), "deviceID", "/light", "application/json", []byte("{}"), linkedAccount, linkedCloud)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "exceeds the limit")
 	require.Equal(t, commands.Status_OK, status)
 	require.Empty(t, content)
 }
