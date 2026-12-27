@@ -91,11 +91,16 @@ func (s *SubscriptionManager) Connect(id string) error {
 			return errors.New("already connected")
 		}
 	}
-	ctx := s.ctx
-	if sub.data.AccessToken != "" {
-		ctx = grpc.CtxWithToken(ctx, sub.data.AccessToken)
+	return sub.Connect(s.connectCtx(sub), s.emitEvent, s.PullOut)
+}
+
+// connectCtx returns the context for the connection of the subscription: the gRPC gateway can require the token of the
+// subscriber, also for a retried connection.
+func (s *SubscriptionManager) connectCtx(sub *SubscriptionData) context.Context {
+	if token := sub.Data().AccessToken; token != "" {
+		return grpc.CtxWithToken(s.ctx, token)
 	}
-	return sub.Connect(ctx, s.emitEvent, s.PullOut)
+	return s.ctx
 }
 
 func (s *SubscriptionManager) Store(ctx context.Context, sub store.Subscription) error {
@@ -170,7 +175,7 @@ func (s *SubscriptionManager) Run() {
 			wg.Add(1)
 			go func(subData *SubscriptionData) {
 				defer wg.Done()
-				err := subData.Connect(s.ctx, s.emitEvent, s.PullOut)
+				err := subData.Connect(s.connectCtx(subData), s.emitEvent, s.PullOut)
 				if err != nil {
 					log.Errorf("cannot connect %+v: %w", subData.Data(), err)
 				}
