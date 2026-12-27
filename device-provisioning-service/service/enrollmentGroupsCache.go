@@ -229,19 +229,26 @@ func (m enrollmentGroupMatch) isMoreSpecific(selected *enrollmentGroupMatch) boo
 // of one owner, the most specific one (over all chains) is selected, and for equally specific groups the group with
 // the lowest ID, so the result depends neither on the order of the groups nor on the order of the chains.
 // Only a group whose trust configuration verified the device certificate (verifiedGroupIDs) is selected, all
-// matching groups are used to detect a conflict of owners. If the selected group has a file reference that is not
+// matching groups (also of the presented certificates) are used to detect a conflict of owners. If the selected group has a file reference that is not
 // allowed, an error is returned: a less specific group is not used instead of it.
-func selectEnrollmentGroup(chains [][]*x509.Certificate, groups []*EnrollmentGroup, verifiedGroupIDs []string) (*EnrollmentGroup, bool, error) {
+func selectEnrollmentGroup(chains [][]*x509.Certificate, presented []*x509.Certificate, groups []*EnrollmentGroup, verifiedGroupIDs []string) (*EnrollmentGroup, bool, error) {
 	var selected *enrollmentGroupMatch
 	matchedGroups := make(map[string][]string) // owner -> group IDs
-	for _, m := range matchEnrollmentGroups(chains, groups) {
-		g := m.group
+	addMatchedGroup := func(g *EnrollmentGroup) {
 		if !slices.Contains(matchedGroups[g.GetOwner()], g.GetId()) {
 			matchedGroups[g.GetOwner()] = append(matchedGroups[g.GetOwner()], g.GetId())
 		}
-		if slices.Contains(verifiedGroupIDs, g.GetId()) && m.isMoreSpecific(selected) {
+	}
+	for _, m := range matchEnrollmentGroups(chains, groups) {
+		addMatchedGroup(m.group)
+		if slices.Contains(verifiedGroupIDs, m.group.GetId()) && m.isMoreSpecific(selected) {
 			selected = &m
 		}
+	}
+	// the presented certificates that are not in a verified chain (e.g. an expired cross-signed intermediate
+	// certificate) are used only to detect a conflict of owners
+	for _, m := range matchEnrollmentGroups([][]*x509.Certificate{presented}, groups) {
+		addMatchedGroup(m.group)
 	}
 	if len(matchedGroups) > 1 {
 		log.Warnf("certificate chain matches enrollment groups of several owners %v, the device cannot be provisioned until the conflict is resolved", matchedGroups)
@@ -320,7 +327,7 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 		}
 		verifiedGroupIDs = append(verifiedGroupIDs, g.GetId())
 	}
-	return selectEnrollmentGroup(chains, groups, verifiedGroupIDs)
+	return selectEnrollmentGroup(chains, peer.Certificates, groups, verifiedGroupIDs)
 }
 
 func (c *EnrollmentGroupsCache) CheckExpirations(t time.Time) {
