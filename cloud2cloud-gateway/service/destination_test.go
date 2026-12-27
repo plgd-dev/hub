@@ -83,6 +83,7 @@ func TestDestinationPolicyCheckAddr(t *testing.T) {
 		{name: "benchmarking ipv6", policy: defaultPolicy, addr: "2001:2::1", wantErr: true},
 		{name: "documentation ipv6", policy: defaultPolicy, addr: "3fff::1", wantErr: true},
 		{name: "srv6 sid", policy: defaultPolicy, addr: "5f00::1", wantErr: true},
+		{name: "dummy ipv6", policy: defaultPolicy, addr: "100:0:0:1::1", wantErr: true},
 		{name: "allowed srv6 network", policy: mustDestinationPolicy(t, DestinationConfig{AllowedNetworks: []string{"5f00::/16"}}), addr: "5f00::1"},
 		{name: "allowed network", policy: allowPolicy, addr: "10.1.2.3"},
 		{name: "outside allowed network", policy: allowPolicy, addr: "10.2.0.1", wantErr: true},
