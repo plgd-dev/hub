@@ -41,6 +41,15 @@ func commonNameUUID(commonName string) (uuid.UUID, bool) {
 	return id, true
 }
 
+// DeviceIDFromCommonName returns the device ID (the canonical UUID) of a common name that consumers read as a UUID.
+func DeviceIDFromCommonName(commonName string) (string, bool) {
+	id, ok := commonNameUUID(commonName)
+	if !ok {
+		return "", false
+	}
+	return id.String(), true
+}
+
 // validateCommonNameUUID requires a common name that consumers can read as a UUID to be exactly
 // uuid:<lowercase UUID with hyphens>, so the hub ID and ownership checks see the same identity as the consumers.
 // Consumers differ: plgd-dev/device reads uuid:<UUID> case-insensitively in any form accepted by uuid.Parse,

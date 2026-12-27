@@ -37,6 +37,22 @@ func newMemStore() *memStore {
 	return &memStore{records: make(map[string]*store.SigningRecord)}
 }
 
+func (s *memStore) BackfillDeviceIDs(_ context.Context, deviceIDFromCommonName func(string) (string, bool)) (int64, error) {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	var count int64
+	for _, r := range s.records {
+		if r.GetDeviceId() != "" {
+			continue
+		}
+		if id, ok := deviceIDFromCommonName(r.GetCommonName()); ok {
+			r.DeviceId = id
+			count++
+		}
+	}
+	return count, nil
+}
+
 func (s *memStore) SupportsRevocationList() bool {
 	return false
 }
@@ -401,6 +417,38 @@ func TestValidateCommonNameUUID(t *testing.T) {
 				return
 			}
 			require.NoError(t, err)
+		})
+	}
+}
+
+func TestLegacyRecordWithoutDeviceIDBackfilled(t *testing.T) {
+	for name, fn := range testSignFuncs {
+		t.Run(name, func(t *testing.T) {
+			o := newOwnershipTest(t, fn)
+			deviceID := uuid.NewString()
+			// an active record of another owner stored without the device ID (its common name was not taken as the
+			// device ID)
+			legacyCN := "UUID:" + strings.ToUpper(deviceID)
+			o.s.records["legacy"] = &store.SigningRecord{
+				Id:         "legacy",
+				Owner:      "owner-1",
+				CommonName: legacyCN,
+				Credential: &pb.CredentialStatus{
+					ValidUntilDate: time.Now().Add(time.Hour).UnixNano(),
+				},
+			}
+			n, err := o.s.BackfillDeviceIDs(context.Background(), DeviceIDFromCommonName)
+			require.NoError(t, err)
+			require.Equal(t, int64(1), n)
+			require.Equal(t, deviceID, o.s.records["legacy"].GetDeviceId())
+			// the device belongs to the owner of the record
+			require.Error(t, o.sign("owner-2", "uuid:"+deviceID))
+			// a record which is not a device is not changed
+			o.s.records["other"] = &store.SigningRecord{Id: "other", Owner: "owner-1", CommonName: "uuid:not-a-uuid"}
+			n, err = o.s.BackfillDeviceIDs(context.Background(), DeviceIDFromCommonName)
+			require.NoError(t, err)
+			require.Equal(t, int64(0), n)
+			require.Empty(t, o.s.records["other"].GetDeviceId())
 		})
 	}
 }

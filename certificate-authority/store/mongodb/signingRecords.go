@@ -192,3 +192,42 @@ func (s *Store) LoadSigningRecords(ctx context.Context, owner string, query *sto
 	_, err = processCursor(ctx, cur, p)
 	return err
 }
+
+func (s *Store) BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName func(commonName string) (string, bool)) (int64, error) {
+	noDeviceID := bson.A{
+		bson.M{store.DeviceIDKey: bson.M{"$exists": false}},
+		bson.M{store.DeviceIDKey: ""},
+	}
+	col := s.Collection(signingRecordsCol)
+	// the common names that consumers can read as a UUID start with "uuid:" in any case
+	cur, err := col.Find(ctx, bson.M{
+		pkgMongo.Or:         noDeviceID,
+		store.CommonNameKey: bson.M{"$regex": "^uuid:", "$options": "i"},
+	}, options.Find().SetProjection(bson.M{pkgMongo.IDKey: 1, store.CommonNameKey: 1}))
+	if err != nil {
+		return 0, err
+	}
+	type record struct {
+		ID         string `bson:"_id"`
+		CommonName string `bson:"commonName"`
+	}
+	var records []record
+	err = cur.All(ctx, &records)
+	if err != nil {
+		return 0, err
+	}
+	var count int64
+	for _, r := range records {
+		deviceID, ok := deviceIDFromCommonName(r.CommonName)
+		if !ok {
+			continue
+		}
+		res, errU := col.UpdateOne(ctx, bson.M{pkgMongo.IDKey: r.ID, pkgMongo.Or: noDeviceID},
+			bson.M{pkgMongo.Set: bson.M{store.DeviceIDKey: deviceID}})
+		if errU != nil {
+			return count, errU
+		}
+		count += res.ModifiedCount
+	}
+	return count, nil
+}

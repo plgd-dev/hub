@@ -11,6 +11,7 @@ import (
 	"github.com/gocql/gocql"
 	"github.com/plgd-dev/hub/v2/certificate-authority/store"
 	"github.com/plgd-dev/hub/v2/pkg/cqldb"
+	"github.com/plgd-dev/hub/v2/pkg/log"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/cqrs/utils"
 )
 
@@ -461,4 +462,39 @@ func (i *SigningRecordsIterator) next(s *store.SigningRecord) bool {
 
 func (i *SigningRecordsIterator) Err() error {
 	return i.err
+}
+
+func (s *Store) BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName func(commonName string) (string, bool)) (int64, error) {
+	// the device ID is not indexed: all records are read
+	iter := s.Session().Query(cqldb.SelectCommand + " " + dataKey + " " + cqldb.FromClause + " " + s.Table()).WithContext(ctx).Iter()
+	var updates []*store.SigningRecord
+	var data []byte
+	for iter.Scan(&data) {
+		var sr store.SigningRecord
+		if err := utils.Unmarshal(data, &sr); err != nil {
+			log.Errorf("cannot decode signing record: %v", err)
+			continue
+		}
+		if sr.GetDeviceId() != "" {
+			continue
+		}
+		deviceID, ok := deviceIDFromCommonName(sr.GetCommonName())
+		if !ok {
+			continue
+		}
+		sr.DeviceId = deviceID
+		updates = append(updates, &sr)
+	}
+	if err := iter.Close(); err != nil {
+		return 0, err
+	}
+	var count int64
+	for _, sr := range updates {
+		// the record is stored again with the device ID (the primary key is not changed)
+		if err := s.UpdateSigningRecord(ctx, sr); err != nil {
+			return count, err
+		}
+		count++
+	}
+	return count, nil
 }

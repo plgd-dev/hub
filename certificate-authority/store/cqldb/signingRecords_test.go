@@ -4,6 +4,7 @@ import (
 	"context"
 	"math/big"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -599,4 +600,56 @@ func BenchmarkSigningRecords(b *testing.B) {
 			wg.Wait()
 		}()
 	}
+}
+
+func TestStoreBackfillDeviceIDs(t *testing.T) {
+	s, cleanUpStore := test.NewCQLStore(t)
+	defer cleanUpStore()
+	ctx := context.Background()
+
+	deviceID := "9d017fad-2961-4fcc-94a9-1e1291a88ffd"
+	newRecord := func(id, commonName string) *store.SigningRecord {
+		return &store.SigningRecord{
+			Id:           id,
+			Owner:        "owner",
+			CommonName:   commonName,
+			PublicKey:    "publicKey",
+			CreationDate: time.Now().UnixNano(),
+			Credential: &pb.CredentialStatus{
+				CertificatePem: "certificate",
+				Date:           time.Now().UnixNano(),
+				ValidUntilDate: time.Now().Add(time.Hour).UnixNano(),
+				Serial:         big.NewInt(42).String(),
+				IssuerId:       "42424242-4242-4242-4242-424242424242",
+			},
+		}
+	}
+	// a record stored without the device ID, its common name is read as the UUID by consumers
+	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff1", "UUID:9D017FAD-2961-4FCC-94A9-1E1291A88FFD")))
+	// a record whose common name is not a UUID
+	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff2", "uuid:not-a-uuid")))
+
+	deviceIDFromCommonName := func(commonName string) (string, bool) {
+		if strings.EqualFold(commonName, "uuid:"+deviceID) {
+			return deviceID, true
+		}
+		return "", false
+	}
+	n, err := s.BackfillDeviceIDs(ctx, deviceIDFromCommonName)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n)
+	var found []*store.SigningRecord
+	err = s.LoadSigningRecords(ctx, "", &store.SigningRecordsQuery{DeviceIdFilter: []string{deviceID}}, func(sr *store.SigningRecord) error {
+		found = append(found, sr)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	require.Equal(t, "9d017fad-2961-4fcc-94a9-1e1291a88ff1", found[0].GetId())
+	require.Equal(t, deviceID, found[0].GetDeviceId())
+
+	// the records are not updated again
+	n, err = s.BackfillDeviceIDs(ctx, deviceIDFromCommonName)
+	require.NoError(t, err)
+	require.Equal(t, int64(0), n)
 }
