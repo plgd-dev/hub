@@ -64,6 +64,14 @@ func TestEvalJQConditionTimeBudget(t *testing.T) {
 	require.True(t, isUndecided(err))
 	require.Less(t, time.Since(start), 2*time.Second)
 
+	// a canceled evaluation is not decided
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	budget = h.jq.GetEventTimeout()
+	_, err = h.evalJQCondition(canceled, infinite, input, &budget)
+	require.Error(t, err)
+	require.True(t, isUndecided(err))
+
 	// an expression that fails is decided (it does not match)
 	budget = h.jq.GetEventTimeout()
 	_, err = h.evalJQCondition(context.Background(), `.value`, input, &budget)

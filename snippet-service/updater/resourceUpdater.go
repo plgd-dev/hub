@@ -463,7 +463,8 @@ var errEventTimeLimitExceeded = errors.New("time limit for evaluation of jq expr
 // isUndecided returns true if the evaluation of a jq expression was stopped by a time limit, so the condition is
 // neither matched nor rejected.
 func isUndecided(err error) bool {
-	return errors.Is(err, errEventTimeLimitExceeded) || errors.Is(err, context.DeadlineExceeded)
+	// a canceled evaluation (e.g. at shutdown) is not decided either
+	return errors.Is(err, errEventTimeLimitExceeded) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
 }
 
 // evalJQCondition evaluates the jq expression with the configured timeout, limited by the remaining budget, and
@@ -473,13 +474,17 @@ func (h *ResourceUpdater) evalJQCondition(ctx context.Context, jqe string, v any
 		return false, errEventTimeLimitExceeded
 	}
 	timeout := min(h.jq.GetTimeout(), *budget)
+	start := time.Now()
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	start := time.Now()
-	defer func() {
+	ok, err := jq.EvalJQCondition(ctx, jqe, v)
+	if timeout == *budget && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		// the evaluation was stopped by the deadline of the remaining budget: it is spent
+		*budget = 0
+	} else {
 		*budget -= time.Since(start)
-	}()
-	return jq.EvalJQCondition(ctx, jqe, v)
+	}
+	return ok, err
 }
 
 func (h *ResourceUpdater) applyConfigurationsByConditions(ctx context.Context, rc *events.ResourceChanged) error {
