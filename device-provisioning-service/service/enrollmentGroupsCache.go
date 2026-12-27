@@ -258,10 +258,15 @@ func selectEnrollmentGroup(chains [][]*x509.Certificate, presented []*x509.Certi
 		return nil, false, nil
 	}
 	if selected.group.fileReferenceErr != nil {
-		return nil, false, fmt.Errorf("enrollment group %v: %w", selected.group.GetId(), selected.group.fileReferenceErr)
+		// the details are not reported to the device
+		log.Warnf("the device cannot be provisioned by enrollment group %v: %v", selected.group.GetId(), selected.group.fileReferenceErr)
+		return nil, false, errEnrollmentGroupNotUsable
 	}
 	return selected.group, true, nil
 }
+
+// errEnrollmentGroupNotUsable is reported to the device when an enrollment group cannot be used, the details are logged.
+var errEnrollmentGroupNotUsable = errors.New("enrollment group cannot be selected")
 
 // GetEnrollmentGroup finds the enrollment group for the verified device. The enrollment groups are loaded from the
 // database, so all candidates of all owners are considered. If a candidate group (its lead certificate name is the
@@ -272,9 +277,8 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 	if peer == nil {
 		return nil, false, nil
 	}
-	chains := slices.Clone(peer.Chains)
-	// the candidates of the presented certificates and of the verified chains
-	issuerNames := issuerNamesOfChains(chains)
+	// the candidates of the presented certificates and of the chains verified at the connection
+	issuerNames := issuerNamesOfChains(peer.Chains)
 	for _, name := range peer.IssuerNames {
 		if !slices.Contains(issuerNames, name) {
 			issuerNames = append(issuerNames, name)
@@ -312,12 +316,15 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 	}
 	if loadErr != nil {
 		log.Warnf("the device cannot be provisioned until the enrollment group can be loaded: %v", loadErr)
-		return nil, false, loadErr
+		return nil, false, errEnrollmentGroupNotUsable
 	}
 	// the groups are loaded again and every loaded group verifies the presented certificates by its current trust
 	// configuration: a group changed after the verification of the connection (e.g. the acceptance of expired
 	// certificates was disabled) is not used with the earlier result, and a group added after it (e.g. a more specific
 	// group of the owner) is considered
+	// only the chains verified by the current groups are used (e.g. a group removed after the verification of the
+	// connection is not considered)
+	var chains [][]*x509.Certificate
 	verifiedGroupIDs := make([]string, 0, len(groups))
 	for _, g := range groups {
 		verified, err := verifyByEnrollmentGroup(peer.Certificates, g)
