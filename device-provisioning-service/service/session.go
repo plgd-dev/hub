@@ -168,7 +168,7 @@ func (s *Session) getGroupAndLinkedHubs(ctx context.Context) ([]*LinkedHub, *Enr
 	}
 	linkedHub, err := s.server.linkedHubCache.GetHubs(ctx, s.enrollmentGroup)
 	if err != nil {
-		return nil, s.enrollmentGroup, fmt.Errorf("cannot get linked hub for enrollment group for %v: %w", s.enrollmentGroup, err)
+		return nil, s.enrollmentGroup, fmt.Errorf("cannot get linked hub for enrollment group %v: %w", s.enrollmentGroup.GetId(), err)
 	}
 	return linkedHub, s.enrollmentGroup, err
 }

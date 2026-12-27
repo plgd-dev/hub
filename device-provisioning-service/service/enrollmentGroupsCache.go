@@ -272,7 +272,7 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 	if peer == nil {
 		return nil, false, nil
 	}
-	chains := peer.Chains
+	chains := slices.Clone(peer.Chains)
 	// the candidates of the presented certificates and of the verified chains
 	issuerNames := issuerNamesOfChains(chains)
 	for _, name := range peer.IssuerNames {
@@ -314,18 +314,18 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 		log.Warnf("the device cannot be provisioned until the enrollment group can be loaded: %v", loadErr)
 		return nil, false, loadErr
 	}
-	// the groups are loaded again, so a group verified the device only if its current trust configuration verifies
-	// the presented certificates (e.g. the acceptance of expired certificates was disabled after the verification)
-	verifiedGroupIDs := make([]string, 0, len(peer.GroupIDs))
+	// the groups are loaded again and every loaded group verifies the presented certificates by its current trust
+	// configuration: a group changed after the verification of the connection (e.g. the acceptance of expired
+	// certificates was disabled) is not used with the earlier result, and a group added after it (e.g. a more specific
+	// group of the owner) is considered
+	verifiedGroupIDs := make([]string, 0, len(groups))
 	for _, g := range groups {
-		if !slices.Contains(peer.GroupIDs, g.GetId()) {
-			continue
-		}
-		if _, err := verifyByEnrollmentGroup(peer.Certificates, g); err != nil {
-			log.Debugf("enrollment group %v does not verify the device anymore: %v", g.GetId(), err)
+		verified, err := verifyByEnrollmentGroup(peer.Certificates, g)
+		if err != nil {
 			continue
 		}
 		verifiedGroupIDs = append(verifiedGroupIDs, g.GetId())
+		chains = appendChains(chains, verified)
 	}
 	return selectEnrollmentGroup(chains, peer.Certificates, groups, verifiedGroupIDs)
 }

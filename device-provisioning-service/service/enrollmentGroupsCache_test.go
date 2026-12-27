@@ -9,6 +9,7 @@ import (
 	"crypto/x509/pkix"
 	"math/big"
 	"os"
+	"slices"
 	"testing"
 	"time"
 
@@ -173,4 +174,34 @@ func TestGetEnrollmentGroupChangedAfterVerification(t *testing.T) {
 	_, ok, err = egCache.GetEnrollmentGroup(ctx, peer)
 	require.NoError(t, err)
 	require.False(t, ok)
+}
+
+func TestGetEnrollmentGroupAddedAfterVerification(t *testing.T) {
+	store, tearDown := test.NewMongoStore(t)
+	defer tearDown()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second*20)
+	defer cancel()
+
+	// the added group has the lower ID, so it is preferred among equally specific groups
+	ids := []string{uuid.NewString(), uuid.NewString()}
+	slices.Sort(ids)
+	verifiedGroup := test.NewEnrollmentGroup(t, ids[1], test.DPSOwner)
+	require.NoError(t, store.CreateEnrollmentGroup(ctx, verifiedGroup.GetOwner(), verifiedGroup))
+	device := newDeviceCert(t)
+	peer := &service.VerifiedPeer{
+		Chains:       [][]*x509.Certificate{{device}},
+		GroupIDs:     []string{verifiedGroup.GetId()},
+		Certificates: []*x509.Certificate{device},
+	}
+	egCache := service.NewEnrollmentGroupsCache(ctx, time.Minute, store, service.FileReferenceAllowlist{}, log.Get())
+	defer egCache.Close()
+
+	// a group of the owner added after the verification of the device that is preferred by the selection (equally
+	// specific with a lower ID) is selected
+	addedGroup := test.NewEnrollmentGroup(t, ids[0], test.DPSOwner)
+	require.NoError(t, store.CreateEnrollmentGroup(ctx, addedGroup.GetOwner(), addedGroup))
+	g, ok, err := egCache.GetEnrollmentGroup(ctx, peer)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, addedGroup.GetId(), g.GetId())
 }

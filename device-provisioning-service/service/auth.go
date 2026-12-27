@@ -25,7 +25,9 @@ type AuthHandler interface {
 // VerifiedPeer contains the verified certificate chains of a device and the IDs of the enrollment groups whose trust
 // configuration verified the device certificate.
 type VerifiedPeer struct {
-	Chains   [][]*x509.Certificate
+	Chains [][]*x509.Certificate
+	// GroupIDs are the IDs of the groups that verified the peer during the handshake; the selection of the enrollment
+	// group verifies the Certificates by the current groups again
 	GroupIDs []string
 	// Certificates are the certificates presented by the peer, the selected enrollment group verifies them again, so
 	// a group that was changed after the verification is not used with the result of the verification

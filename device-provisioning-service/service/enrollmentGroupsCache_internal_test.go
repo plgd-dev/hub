@@ -268,8 +268,8 @@ func TestSelectEnrollmentGroupOverAllChains(t *testing.T) {
 		require.Error(t, err)
 		require.False(t, ok)
 	}
-	// a presented certificate that is not in a verified chain (e.g. an expired cross-signed intermediate certificate)
-	// matches a group of another owner: a conflict, the group is not selected
+	// a presented certificate that is not in the verified chain matches a group of another owner: a conflict, the
+	// group is not selected
 	presented := []*x509.Certificate{device.cert, intermediate.cert, crossIntermediate}
 	_, ok, err := selectEnrollmentGroup([][]*x509.Certificate{chain1}, nil, []*EnrollmentGroup{byRoot, otherOwner}, groupIDs([]*EnrollmentGroup{byRoot, otherOwner}))
 	require.NoError(t, err)
