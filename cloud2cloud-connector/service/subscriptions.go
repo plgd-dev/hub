@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/plgd-dev/go-coap/v3/pkg/cache"
@@ -80,6 +81,8 @@ type SubscriptionManager struct {
 	provider            *oauth2.PlgdProvider
 	triggerTask         OnTaskTrigger
 	tracerProvider      trace.TracerProvider
+	// pendingLock serializes binding of a pending subscription with its withdrawal
+	pendingLock sync.Mutex
 }
 
 func NewSubscriptionManager(
@@ -202,10 +205,13 @@ func (s *SubscriptionManager) lookupSubscriptionData(subscriptionID, correlation
 }
 
 // bindSubscription stores the ID of a pending subscription, received with its first verified event.
-// The pending entry is claimed atomically, so a subscription withdrawn while its first event was received is not
-// bound. An event received concurrently with the event that bound the subscription is accepted.
+// The pending entry is kept until the subscription is stored, so an event received concurrently finds the subscription
+// either pending or stored. A subscription withdrawn while its first event was received is not bound.
 func (s *SubscriptionManager) bindSubscription(subData SubscriptionData, subscriptionID, correlationID string) (SubscriptionData, error) {
-	if _, ok := s.cache.LoadAndDelete(correlationID); !ok {
+	s.pendingLock.Lock()
+	defer s.pendingLock.Unlock()
+	if s.cache.Load(correlationID) == nil {
+		// bound by an event received concurrently, or withdrawn
 		bound, ok := s.store.LoadSubscription(subscriptionID)
 		if !ok || bound.subscription.CorrelationID != correlationID {
 			return SubscriptionData{}, fmt.Errorf("cannot bind subscription(CorrelationID: %v, ID: %v): not pending anymore", correlationID, subscriptionID)
@@ -214,6 +220,7 @@ func (s *SubscriptionManager) bindSubscription(subData SubscriptionData, subscri
 	}
 	subData.subscription.ID = subscriptionID
 	newSubscription, loaded, err := s.store.LoadOrCreateSubscription(subData.subscription)
+	s.cache.Delete(correlationID)
 	if err != nil {
 		return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: %w", correlationID, subscriptionID, err)
 	}
@@ -223,6 +230,13 @@ func (s *SubscriptionManager) bindSubscription(subData SubscriptionData, subscri
 	}
 	subData.subscription = newSubscription.subscription
 	return subData, nil
+}
+
+// withdrawPending removes a pending subscription, an event received later does not bind it.
+func (s *SubscriptionManager) withdrawPending(correlationID string) {
+	s.pendingLock.Lock()
+	defer s.pendingLock.Unlock()
+	s.cache.Delete(correlationID)
 }
 
 // confirmSubscription checks that a bound subscription was not canceled while its event was received.

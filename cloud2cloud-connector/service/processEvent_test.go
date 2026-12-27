@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"sync"
 	"testing"
 	"time"
 
@@ -133,7 +134,7 @@ func TestBindSubscriptionNotPendingAnymore(t *testing.T) {
 	require.True(t, isPending)
 
 	// the subscription is withdrawn while its first event is received
-	rh.subManager.cache.Delete("pending")
+	rh.subManager.withdrawPending("pending")
 	_, err = rh.subManager.bindSubscription(subData, "new", "pending")
 	require.Error(t, err)
 	_, ok := rh.store.LoadSubscription("new")
@@ -179,4 +180,42 @@ func TestConfirmSubscriptionCanceled(t *testing.T) {
 	_, ok := rh.store.PullOutSubscription("sub")
 	require.True(t, ok)
 	require.Error(t, rh.subManager.confirmSubscription(subData))
+}
+
+func TestBindSubscriptionConcurrentEvents(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	_, ok := rh.store.PullOutSubscription("sub")
+	require.True(t, ok)
+	pending := SubscriptionData{subscription: Subscription{
+		Type:            Type_Devices,
+		LinkedAccountID: "victimAccount",
+		LinkedCloudID:   "cloud",
+		SigningSecret:   testSigningSecret,
+		CorrelationID:   "pending",
+	}}
+	rh.subManager.cache.LoadOrStore("pending", cache.NewElement(pending, time.Now().Add(time.Minute), nil))
+
+	// all events received concurrently with the first event are accepted
+	const n = 16
+	var wg sync.WaitGroup
+	errs := make(chan error, n)
+	for range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			subData, isPending, err := rh.subManager.lookupSubscriptionData("new", "pending")
+			if err == nil && isPending {
+				_, err = rh.subManager.bindSubscription(subData, "new", "pending")
+			}
+			errs <- err
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		require.NoError(t, err)
+	}
+	_, ok = rh.store.LoadSubscription("new")
+	require.True(t, ok)
+	require.Nil(t, rh.subManager.cache.Load("pending"))
 }
