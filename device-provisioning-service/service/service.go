@@ -157,11 +157,6 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 	for _, o := range opts {
 		optCfg = o(optCfg)
 	}
-	runner := periodic.New(ctx.Done(), config.APIs.COAP.InactivityMonitor.Timeout/2)
-	runner(func(now time.Time) bool {
-		optCfg.authHandler.GetChainsCache().CheckExpirations(now)
-		return true
-	})
 
 	var httpService *http.Service
 	if config.APIs.HTTP.Enabled {
@@ -221,6 +216,9 @@ func (RequestHandle) DefaultHandler(_ context.Context, req *mux.Message, _ *Sess
 const clientKey = "client"
 
 func (server *Service) getVerifiedPeer(ctx context.Context, conn net.Conn) *VerifiedPeer {
+	// the connection is not monitored for inactivity yet, so the handshake and the verification are limited
+	ctx, cancel := context.WithTimeout(ctx, server.config.APIs.COAP.InactivityMonitor.Timeout)
+	defer cancel()
 	// the certificates presented by the peer, in the order passed to VerifyPeerCertificate
 	var rawCerts [][]byte
 	switch tlsCon := conn.(type) {
@@ -248,11 +246,14 @@ func (server *Service) getVerifiedPeer(ctx context.Context, conn net.Conn) *Veri
 		server.logger.With(remoterAddr, conn.RemoteAddr().String()).Debugf("cannot get verified chain: peer certificates are empty")
 		return nil
 	}
-	if peer := loadVerifiedPeer(server.authHandler.GetChainsCache(), rawCerts); peer != nil {
-		return peer
+	// the certificates of this connection are verified again: the result of the handshake is not shared with other
+	// connections, which can present the same certificates
+	peer, err := server.authHandler.VerifyPeer(ctx, rawCerts)
+	if err != nil {
+		server.logger.With(remoterAddr, conn.RemoteAddr().String()).Debugf("cannot get verified chain: %v", err)
+		return nil
 	}
-	server.logger.With(remoterAddr, conn.RemoteAddr().String()).Debugf("cannot get verified chain: it is not set")
-	return nil
+	return peer
 }
 
 func (server *Service) coapConnOnNew(coapConn mux.Conn) {

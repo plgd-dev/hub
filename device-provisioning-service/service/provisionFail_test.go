@@ -385,8 +385,8 @@ func newTestRequestHandlerWithAuthCounter(t *testing.T, dpsCfg service.Config, e
 	}
 }
 
-func (h *testRequestHandlerWithAuthCounter) GetChainsCache() *service.ChainsCache {
-	return h.a.GetChainsCache()
+func (h *testRequestHandlerWithAuthCounter) VerifyPeer(ctx context.Context, rawCerts [][]byte) (*service.VerifiedPeer, error) {
+	return h.a.VerifyPeer(ctx, rawCerts)
 }
 
 func (h *testRequestHandlerWithAuthCounter) VerifyPeerCertificate(rawCerts [][]byte, verifiedChains [][]*x509.Certificate) error {

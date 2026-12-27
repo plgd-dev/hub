@@ -238,7 +238,10 @@ func selectEnrollmentGroup(chains [][]*x509.Certificate, groups []*EnrollmentGro
 }
 
 // GetEnrollmentGroup finds the enrollment group for the verified device. The enrollment groups are loaded from the
-// database, so all candidates of all owners are considered.
+// database, so all candidates of all owners are considered. If a candidate group (its lead certificate name is the
+// issuer of a certificate of the chains) cannot be loaded (e.g. its attestation certificate chain is a file that is
+// not allowed or cannot be read), an error is returned: the group cannot be compared with the chains, so another group
+// could be selected instead of it.
 func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *VerifiedPeer) (*EnrollmentGroup, bool, error) {
 	if peer == nil {
 		return nil, false, nil
@@ -249,6 +252,9 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 		return nil, false, nil
 	}
 	var groups []*EnrollmentGroup
+	// a candidate group that cannot be loaded cannot be compared with the chains: it could be more specific than the
+	// selected group or belong to another owner
+	var loadErr error
 	err := c.store.LoadEnrollmentGroups(ctx, "", &pb.GetEnrollmentGroupsRequest{
 		AttestationMechanismX509CertificateNames: issuerNames,
 	}, func(ctx context.Context, iter store.EnrollmentGroupIter) error {
@@ -257,9 +263,12 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 			if !iter.Next(ctx, &g) {
 				break
 			}
+			// e.g. the attestation certificate chain is a file that is not allowed or it cannot be read
 			eg, err := c.newEnrollmentGroup(&g)
 			if err != nil {
-				log.Errorf("cannot load enrollment group %v: %v", g.GetId(), err)
+				if loadErr == nil {
+					loadErr = fmt.Errorf("enrollment group %v: %w", g.GetId(), err)
+				}
 				continue
 			}
 			groups = append(groups, eg)
@@ -268,6 +277,10 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 	})
 	if err != nil {
 		return nil, false, err
+	}
+	if loadErr != nil {
+		log.Warnf("the device cannot be provisioned until the enrollment group can be loaded: %v", loadErr)
+		return nil, false, loadErr
 	}
 	return selectEnrollmentGroup(chains, groups, peer.GroupIDs)
 }
