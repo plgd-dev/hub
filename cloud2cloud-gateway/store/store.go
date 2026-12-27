@@ -2,8 +2,12 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 )
+
+// ErrInvalidRecord is reported by SubscriptionIter.Err when records that cannot be decoded were skipped.
+var ErrInvalidRecord = errors.New("invalid record")
 
 type SubscriptionQuery struct {
 	SubscriptionID string

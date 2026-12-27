@@ -271,24 +271,19 @@ func convertToSubscription(sub DBSub) (s store.Subscription) {
 }
 
 func (i *subscriptionIterator) Next(ctx context.Context, s *store.Subscription) bool {
-	var sub DBSub
-
-	if !i.iter.Next(ctx) {
-		return false
+	for i.iter.Next(ctx) {
+		var sub DBSub
+		if err := i.iter.Decode(&sub); err != nil {
+			// a record that cannot be decoded does not stop the iteration, Err reports it
+			i.err = errors.Join(i.err, fmt.Errorf("%w %v: %w", store.ErrInvalidRecord, i.iter.Current.Lookup(pkgMongo.IDKey), err))
+			continue
+		}
+		*s = convertToSubscription(sub)
+		return true
 	}
-
-	err := i.iter.Decode(&sub)
-	if err != nil {
-		i.err = err
-		return false
-	}
-	*s = convertToSubscription(sub)
-	return true
+	return false
 }
 
 func (i *subscriptionIterator) Err() error {
-	if i.err != nil {
-		return i.err
-	}
-	return i.iter.Err()
+	return errors.Join(i.iter.Err(), i.err)
 }

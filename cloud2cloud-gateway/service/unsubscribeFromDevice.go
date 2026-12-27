@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -15,6 +16,10 @@ func (rh *RequestHandler) unsubscribe(w http.ResponseWriter, r *http.Request, ty
 	}
 
 	sub, err := rh.subMgr.PullOut(r.Context(), loaded.ID, loaded.Href)
+	if errors.Is(err, errSubscriptionNotFound) {
+		// removed meanwhile by another request
+		return http.StatusNotFound, err
+	}
 	if err != nil {
 		return http.StatusBadRequest, err
 	}

@@ -57,7 +57,26 @@ func (l *subscriptionLoader) Handle(ctx context.Context, iter store.Subscription
 		}
 		l.s.storeToSubs(s)
 	}
-	return iter.Err()
+	err := iter.Err()
+	if err != nil && isOnlyInvalidRecords(err) {
+		// the other subscriptions are served
+		log.Errorf("cannot load subscriptions: %v", err)
+		return nil
+	}
+	return err
+}
+
+// isOnlyInvalidRecords checks if all the errors are records that cannot be decoded.
+func isOnlyInvalidRecords(err error) bool {
+	if joined, ok := err.(interface{ Unwrap() []error }); ok {
+		for _, e := range joined.Unwrap() {
+			if !isOnlyInvalidRecords(e) {
+				return false
+			}
+		}
+		return true
+	}
+	return errors.Is(err, store.ErrInvalidRecord)
 }
 
 func (s *SubscriptionManager) LoadSubscriptions() error {
@@ -87,11 +106,6 @@ func (s *SubscriptionManager) Connect(id string) error {
 		return errors.New("not found")
 	}
 	sub := subRaw.(*SubscriptionData)
-	if sub.sub != nil {
-		if !ok {
-			return errors.New("already connected")
-		}
-	}
 	return sub.Connect(s.connectCtx(sub), s.emitEvent, s.PullOut)
 }
 
@@ -133,14 +147,14 @@ func cancelSubscription(ctx context.Context, emitEvent emitEventFunc, sub store.
 func (s *SubscriptionManager) PullOut(ctx context.Context, id, href string) (store.Subscription, error) {
 	subDataRaw, ok := s.subscriptions.Load(id)
 	if !ok {
-		return store.Subscription{}, errors.New("not found")
+		return store.Subscription{}, errSubscriptionNotFound
 	}
 	if href != "" && subDataRaw.(*SubscriptionData).Data().Href != href {
 		return store.Subscription{}, fmt.Errorf("invalid resource(%v) for subscription", href)
 	}
 	subDataRaw, ok = s.subscriptions.PullOut(id)
 	if !ok {
-		return store.Subscription{}, errors.New("not found")
+		return store.Subscription{}, errSubscriptionNotFound
 	}
 	subData := subDataRaw.(*SubscriptionData)
 	// a connection created after this point (e.g. by a retry in Run) is closed by Connect
