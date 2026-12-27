@@ -1032,7 +1032,7 @@ fi
 ## older version (it used the default "sub"); options added by a newer version are set in an existing configuration,
 ## set values are kept
 HUB_OWNER_CLAIM=$(yq e '.apis.grpc.authorization.ownerClaim // ""' /data/identity-store.yaml)
-if [ -z "${HUB_OWNER_CLAIM}" ]; then
+if [[ -z "${HUB_OWNER_CLAIM}" ]]; then
   HUB_OWNER_CLAIM="${OWNER_CLAIM}"
 fi
 export HUB_OWNER_CLAIM

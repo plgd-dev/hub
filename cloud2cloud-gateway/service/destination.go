@@ -23,30 +23,30 @@ var errDestinationNotAllowed = errors.New("destination is not allowed")
 // reachable by default, because they are reserved or usually route to internal
 // infrastructure.
 var deniedPrefixes = []netip.Prefix{
-	netip.MustParsePrefix("0.0.0.0/8"),       // "this" network
-	netip.MustParsePrefix("100.64.0.0/10"),   // shared address space (carrier-grade NAT)
-	netip.MustParsePrefix("192.0.0.0/24"),    // IETF protocol assignments
-	netip.MustParsePrefix("192.0.2.0/24"),    // documentation (TEST-NET-1)
-	netip.MustParsePrefix("198.18.0.0/15"),   // benchmarking
-	netip.MustParsePrefix("198.51.100.0/24"), // documentation (TEST-NET-2)
-	netip.MustParsePrefix("203.0.113.0/24"),  // documentation (TEST-NET-3)
-	netip.MustParsePrefix("240.0.0.0/4"),     // reserved, includes broadcast
-	netip.MustParsePrefix("::/96"),           // IPv4-compatible IPv6 (deprecated)
-	netip.MustParsePrefix("100::/64"),        // discard-only
-	netip.MustParsePrefix("100:0:0:1::/64"),  // dummy prefix
-	netip.MustParsePrefix("2001::/32"),       // Teredo tunneling
-	netip.MustParsePrefix("2002::/16"),       // 6to4 (deprecated), relays are not trusted
-	netip.MustParsePrefix("fec0::/10"),       // site-local (deprecated)
-	netip.MustParsePrefix("64:ff9b:1::/48"),  // local-use IPv4/IPv6 translation
-	netip.MustParsePrefix("::ffff:0:0:0/96"), // IPv4-translated
-	netip.MustParsePrefix("2001:db8::/32"),   // documentation
-	netip.MustParsePrefix("2001:2::/48"),     // benchmarking
-	netip.MustParsePrefix("3fff::/20"),       // documentation
-	netip.MustParsePrefix("5f00::/16"),       // segment routing (SRv6) SIDs
+	netip.MustParsePrefix("0.0.0.0/8"),       // NOSONAR: reserved range, "this" network
+	netip.MustParsePrefix("100.64.0.0/10"),   // NOSONAR: reserved range, shared address space (carrier-grade NAT)
+	netip.MustParsePrefix("192.0.0.0/24"),    // NOSONAR: reserved range, IETF protocol assignments
+	netip.MustParsePrefix("192.0.2.0/24"),    // NOSONAR: reserved range, documentation (TEST-NET-1)
+	netip.MustParsePrefix("198.18.0.0/15"),   // NOSONAR: reserved range, benchmarking
+	netip.MustParsePrefix("198.51.100.0/24"), // NOSONAR: reserved range, documentation (TEST-NET-2)
+	netip.MustParsePrefix("203.0.113.0/24"),  // NOSONAR: reserved range, documentation (TEST-NET-3)
+	netip.MustParsePrefix("240.0.0.0/4"),     // NOSONAR: reserved range, reserved, includes broadcast
+	netip.MustParsePrefix("::/96"),           // NOSONAR: reserved range, IPv4-compatible IPv6 (deprecated)
+	netip.MustParsePrefix("100::/64"),        // NOSONAR: reserved range, discard-only
+	netip.MustParsePrefix("100:0:0:1::/64"),  // NOSONAR: reserved range, dummy prefix
+	netip.MustParsePrefix("2001::/32"),       // NOSONAR: reserved range, Teredo tunneling
+	netip.MustParsePrefix("2002::/16"),       // NOSONAR: reserved range, 6to4 (deprecated), relays are not trusted
+	netip.MustParsePrefix("fec0::/10"),       // NOSONAR: reserved range, site-local (deprecated)
+	netip.MustParsePrefix("64:ff9b:1::/48"),  // NOSONAR: reserved range, local-use IPv4/IPv6 translation
+	netip.MustParsePrefix("::ffff:0:0:0/96"), // NOSONAR: reserved range, IPv4-translated
+	netip.MustParsePrefix("2001:db8::/32"),   // NOSONAR: reserved range, documentation
+	netip.MustParsePrefix("2001:2::/48"),     // NOSONAR: reserved range, benchmarking
+	netip.MustParsePrefix("3fff::/20"),       // NOSONAR: reserved range, documentation
+	netip.MustParsePrefix("5f00::/16"),       // NOSONAR: reserved range, segment routing (SRv6) SIDs
 }
 
 // IPv6 prefix that embeds an IPv4 address; the embedded address is checked too.
-var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96")
+var nat64Prefix = netip.MustParsePrefix("64:ff9b::/96") // NOSONAR: well-known NAT64 prefix
 
 // destinationPolicy decides whether events may be delivered to an events URL.
 type destinationPolicy struct {
