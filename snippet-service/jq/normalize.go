@@ -27,20 +27,19 @@ func normalize(v any) (any, error) {
 const normalizeCheckInterval = 1024
 
 type normalizer struct {
-	ctx   context.Context
 	count int
 }
 
 // normalizeContext is normalize that stops with the error of the context when the context is done.
 func normalizeContext(ctx context.Context, v any) (any, error) {
-	n := normalizer{ctx: ctx}
-	return n.normalize(v)
+	var n normalizer
+	return n.normalize(ctx, v)
 }
 
-func (n *normalizer) normalize(v any) (any, error) {
+func (n *normalizer) normalize(ctx context.Context, v any) (any, error) {
 	n.count++
 	if n.count%normalizeCheckInterval == 0 {
-		if err := n.ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 	}
@@ -48,11 +47,11 @@ func (n *normalizer) normalize(v any) (any, error) {
 	case nil, bool, string, int, float64:
 		return v, nil
 	case map[string]any:
-		return n.normalizeStringMap(v)
+		return n.normalizeStringMap(ctx, v)
 	case map[any]any:
-		return n.normalizeMap(v)
+		return n.normalizeMap(ctx, v)
 	case []any:
-		return n.normalizeSlice(v)
+		return n.normalizeSlice(ctx, v)
 	case int8, int16, int32, int64:
 		return normalizeInt(reflect.ValueOf(v).Int()), nil
 	case uint, uint8, uint16, uint32, uint64:
@@ -65,7 +64,7 @@ func (n *normalizer) normalize(v any) (any, error) {
 		return normalizeBigInt(&v), nil
 	case []byte:
 		// the encoding of a large value is not interrupted, so the context is checked before it
-		if err := n.ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		return base64.StdEncoding.EncodeToString(v), nil
@@ -77,10 +76,10 @@ func (n *normalizer) normalize(v any) (any, error) {
 	}
 }
 
-func (n *normalizer) normalizeStringMap(v map[string]any) (map[string]any, error) {
+func (n *normalizer) normalizeStringMap(ctx context.Context, v map[string]any) (map[string]any, error) {
 	m := make(map[string]any, len(v))
 	for k, e := range v {
-		ne, err := n.normalize(e)
+		ne, err := n.normalize(ctx, e)
 		if err != nil {
 			return nil, fmt.Errorf("[%q]: %w", k, err)
 		}
@@ -89,10 +88,10 @@ func (n *normalizer) normalizeStringMap(v map[string]any) (map[string]any, error
 	return m, nil
 }
 
-func (n *normalizer) normalizeSlice(v []any) ([]any, error) {
+func (n *normalizer) normalizeSlice(ctx context.Context, v []any) ([]any, error) {
 	s := make([]any, len(v))
 	for i, e := range v {
-		ne, err := n.normalize(e)
+		ne, err := n.normalize(ctx, e)
 		if err != nil {
 			return nil, fmt.Errorf("[%v]: %w", i, err)
 		}
@@ -101,7 +100,7 @@ func (n *normalizer) normalizeSlice(v []any) ([]any, error) {
 	return s, nil
 }
 
-func (n *normalizer) normalizeMap(v map[any]any) (map[string]any, error) {
+func (n *normalizer) normalizeMap(ctx context.Context, v map[any]any) (map[string]any, error) {
 	m := make(map[string]any, len(v))
 	for k, e := range v {
 		key, err := normalizeKey(k)
@@ -111,7 +110,7 @@ func (n *normalizer) normalizeMap(v map[any]any) (map[string]any, error) {
 		if _, ok := m[key]; ok {
 			return nil, fmt.Errorf("duplicate key %q", key)
 		}
-		ne, err := n.normalize(e)
+		ne, err := n.normalize(ctx, e)
 		if err != nil {
 			return nil, fmt.Errorf("[%q]: %w", key, err)
 		}
