@@ -1028,9 +1028,10 @@ cat /configs/cloud2cloud-gateway.yaml |
   .clients.subscription.http.destination.allowedNetworks = (strenv(CLOUD2CLOUD_GATEWAY_EVENTS_ALLOWED_NETWORKS) | split(\",\") | map(select(. != \"\")))
 " - > /data/cloud2cloud-gateway.yaml
 fi
-## options added by a newer version are set in an existing configuration, set values are kept
+## the owner claim must be the owner claim of the hub, also in a configuration stored by an older version (it used
+## the default "sub"); options added by a newer version are set in an existing configuration, set values are kept
 yq -i e "\
-  (.apis.http.authorization.ownerClaim | select(. == null)) = strenv(OWNER_CLAIM) |
+  .apis.http.authorization.ownerClaim = strenv(OWNER_CLAIM) |
   (.clients.subscription.http.destination.allowHTTP | select(. == null)) = (strenv(CLOUD2CLOUD_GATEWAY_EVENTS_ALLOW_HTTP) == \"true\") |
   (.clients.subscription.http.destination.allowedNetworks | select(. == null)) = (strenv(CLOUD2CLOUD_GATEWAY_EVENTS_ALLOWED_NETWORKS) | split(\",\") | map(select(. != \"\")))
 " /data/cloud2cloud-gateway.yaml
