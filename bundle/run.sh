@@ -1081,7 +1081,7 @@ fi
 ## the owner claim of the linked accounts must be the owner claim used by the hub (identity-store), also in a
 ## configuration stored by an older version (it used the default "sub")
 HUB_OWNER_CLAIM=$(yq e '.apis.grpc.authorization.ownerClaim // ""' /data/identity-store.yaml)
-if [ -z "${HUB_OWNER_CLAIM}" ]; then
+if [[ -z "${HUB_OWNER_CLAIM}" ]]; then
   HUB_OWNER_CLAIM="${OWNER_CLAIM}"
 fi
 export HUB_OWNER_CLAIM
