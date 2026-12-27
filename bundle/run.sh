@@ -1078,6 +1078,9 @@ cat /configs/cloud2cloud-connector.yaml | yq e "\
   .clients.storage.mongoDB.uri = \"${MONGODB_URI}\"
 " - > /data/cloud2cloud-connector.yaml
 fi
+## the owner claim of the linked accounts must be the owner claim of the hub, also in a configuration stored by an
+## older version (it used the default "sub")
+yq -i e ".apis.http.authorization.ownerClaim = strenv(OWNER_CLAIM)" /data/cloud2cloud-connector.yaml
 
 echo "starting cloud2cloud-connector"
 cloud2cloud-connector --config=/data/cloud2cloud-connector.yaml >$LOGS_PATH/cloud2cloud-connector.log 2>&1 &
