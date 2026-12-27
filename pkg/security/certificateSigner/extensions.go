@@ -21,45 +21,65 @@ var (
 // defaultExtKeyUsages are used when the CSR does not request any allowed extended key usage.
 var defaultExtKeyUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
 
+// parseExtKeyUsageExtension returns the OIDs of an extended key usage extension.
+func parseExtKeyUsageExtension(value []byte) ([]asn1.ObjectIdentifier, error) {
+	var oids []asn1.ObjectIdentifier
+	rest, err := asn1.Unmarshal(value, &oids)
+	if err != nil {
+		return nil, fmt.Errorf("invalid extended key usage extension: %w", err)
+	}
+	if len(rest) != 0 {
+		return nil, errors.New("invalid extended key usage extension: trailing data")
+	}
+	return oids, nil
+}
+
+// allowedExtKeyUsages collects the allowed extended key usages without duplicates.
+type allowedExtKeyUsages struct {
+	extKeyUsage        []x509.ExtKeyUsage
+	unknownExtKeyUsage []asn1.ObjectIdentifier
+}
+
+func (a *allowedExtKeyUsages) addExtKeyUsage(u x509.ExtKeyUsage) {
+	if !slices.Contains(a.extKeyUsage, u) {
+		a.extKeyUsage = append(a.extKeyUsage, u)
+	}
+}
+
+func (a *allowedExtKeyUsages) add(oid asn1.ObjectIdentifier) {
+	switch {
+	case oid.Equal(oidExtKeyUsageServerAuth):
+		a.addExtKeyUsage(x509.ExtKeyUsageServerAuth)
+	case oid.Equal(oidExtKeyUsageClientAuth):
+		a.addExtKeyUsage(x509.ExtKeyUsageClientAuth)
+	case oid.Equal(ExtendedKeyUsage_IDENTITY_CERTIFICATE):
+		if !slices.ContainsFunc(a.unknownExtKeyUsage, oid.Equal) {
+			a.unknownExtKeyUsage = append(a.unknownExtKeyUsage, oid)
+		}
+	}
+}
+
 // getAllowedExtKeyUsages returns the extended key usages requested by the CSR that the signer
 // is allowed to issue: serverAuth, clientAuth and the identity certificate usage. Other requested
 // usages are dropped.
 func getAllowedExtKeyUsages(csr *x509.CertificateRequest) ([]x509.ExtKeyUsage, []asn1.ObjectIdentifier, error) {
-	var extKeyUsage []x509.ExtKeyUsage
-	var unknownExtKeyUsage []asn1.ObjectIdentifier
+	var allowed allowedExtKeyUsages
 	for _, ext := range csr.Extensions {
 		if !ext.Id.Equal(oidExtensionExtendedKeyUsage) {
 			continue
 		}
-		var oids []asn1.ObjectIdentifier
-		rest, err := asn1.Unmarshal(ext.Value, &oids)
+		oids, err := parseExtKeyUsageExtension(ext.Value)
 		if err != nil {
-			return nil, nil, fmt.Errorf("invalid extended key usage extension: %w", err)
-		}
-		if len(rest) != 0 {
-			return nil, nil, errors.New("invalid extended key usage extension: trailing data")
+			return nil, nil, err
 		}
 		for _, oid := range oids {
-			switch {
-			case oid.Equal(oidExtKeyUsageServerAuth):
-				if !slices.Contains(extKeyUsage, x509.ExtKeyUsageServerAuth) {
-					extKeyUsage = append(extKeyUsage, x509.ExtKeyUsageServerAuth)
-				}
-			case oid.Equal(oidExtKeyUsageClientAuth):
-				if !slices.Contains(extKeyUsage, x509.ExtKeyUsageClientAuth) {
-					extKeyUsage = append(extKeyUsage, x509.ExtKeyUsageClientAuth)
-				}
-			case oid.Equal(ExtendedKeyUsage_IDENTITY_CERTIFICATE):
-				if !slices.ContainsFunc(unknownExtKeyUsage, oid.Equal) {
-					unknownExtKeyUsage = append(unknownExtKeyUsage, oid)
-				}
-			}
+			allowed.add(oid)
 		}
 	}
-	if len(extKeyUsage) == 0 && len(unknownExtKeyUsage) == 0 {
-		extKeyUsage = slices.Clone(defaultExtKeyUsages)
+	if len(allowed.extKeyUsage) == 0 && len(allowed.unknownExtKeyUsage) == 0 {
+		allowed.extKeyUsage = slices.Clone(defaultExtKeyUsages)
 	}
-	return extKeyUsage, unknownExtKeyUsage, nil
+	return allowed.extKeyUsage, allowed.unknownExtKeyUsage, nil
 }
 
 // getKeyUsage returns the key usage of an end-entity certificate for the given public key.

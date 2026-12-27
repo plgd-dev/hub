@@ -154,6 +154,54 @@ var testSignFuncs = map[string]signFunc{
 	},
 }
 
+// ownershipTest signs certificates by a certificate authority with an in-memory store, each owner uses the same key for
+// the same common name.
+type ownershipTest struct {
+	t    *testing.T
+	s    *memStore
+	ca   *CertificateAuthorityServer
+	fn   signFunc
+	keys map[string]*ecdsa.PrivateKey
+}
+
+func newOwnershipTest(t *testing.T, fn signFunc) *ownershipTest {
+	s := newMemStore()
+	return &ownershipTest{
+		t:    t,
+		s:    s,
+		ca:   newTestCertificateAuthorityServer(t, s, uuid.NewString()),
+		fn:   fn,
+		keys: make(map[string]*ecdsa.PrivateKey),
+	}
+}
+
+func (o *ownershipTest) key(owner, commonName string) *ecdsa.PrivateKey {
+	k, ok := o.keys[owner+"/"+commonName]
+	if !ok {
+		var err error
+		k, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+		require.NoError(o.t, err)
+		o.keys[owner+"/"+commonName] = k
+	}
+	return k
+}
+
+func (o *ownershipTest) sign(owner, commonName string) error {
+	_, err := o.fn(o.ca, ctxWithOwner(o.t, owner), &pb.SignCertificateRequest{
+		CertificateSigningRequest: newTestCSR(o.t, testCSRConfig{priv: o.key(owner, commonName), commonName: commonName}),
+	})
+	return err
+}
+
+// expireDevice expires the signing records of the device.
+func (o *ownershipTest) expireDevice(deviceID string) {
+	for _, sr := range o.s.records {
+		if sr.GetDeviceId() == deviceID {
+			sr.GetCredential().ValidUntilDate = time.Now().Add(-time.Minute).UnixNano()
+		}
+	}
+}
+
 func TestSignCommonNameOwnership(t *testing.T) {
 	const victim = "victim-user"
 	const attacker = "attacker-user"
@@ -248,36 +296,13 @@ func TestSignCommonNameOwnership(t *testing.T) {
 	for _, tt := range tests {
 		for fnName, fn := range testSignFuncs {
 			t.Run(tt.name+"/"+fnName, func(t *testing.T) {
-				s := newMemStore()
-				ca := newTestCertificateAuthorityServer(t, s, uuid.NewString())
-				// each owner uses the same key for the same common name
-				keys := make(map[string]*ecdsa.PrivateKey)
-				getKey := func(owner, commonName string) *ecdsa.PrivateKey {
-					k, ok := keys[owner+"/"+commonName]
-					if !ok {
-						var err error
-						k, err = ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-						require.NoError(t, err)
-						keys[owner+"/"+commonName] = k
-					}
-					return k
-				}
+				o := newOwnershipTest(t, fn)
 				for _, st := range tt.setup {
-					_, err := fn(ca, ctxWithOwner(t, st.owner), &pb.SignCertificateRequest{
-						CertificateSigningRequest: newTestCSR(t, testCSRConfig{priv: getKey(st.owner, st.commonName), commonName: st.commonName}),
-					})
-					require.NoError(t, err)
+					require.NoError(t, o.sign(st.owner, st.commonName))
 				}
-				// expire records of the expired device
-				for _, sr := range s.records {
-					if sr.GetDeviceId() == expiredDeviceID {
-						sr.GetCredential().ValidUntilDate = time.Now().Add(-time.Minute).UnixNano()
-					}
-				}
+				o.expireDevice(expiredDeviceID)
 				for _, st := range tt.steps {
-					_, err := fn(ca, ctxWithOwner(t, st.owner), &pb.SignCertificateRequest{
-						CertificateSigningRequest: newTestCSR(t, testCSRConfig{priv: getKey(st.owner, st.commonName), commonName: st.commonName}),
-					})
+					err := o.sign(st.owner, st.commonName)
 					if st.wantErr {
 						require.Error(t, err)
 						continue
