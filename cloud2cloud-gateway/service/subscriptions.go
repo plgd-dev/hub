@@ -62,6 +62,17 @@ func (s *SubscriptionData) markRemoved() Subscription {
 	return s.sub
 }
 
+// detachRemoved marks the subscription as removed and detaches its connection (used by a handler of the connection: the
+// removal must not wait for the connection which invokes the handler).
+func (s *SubscriptionData) detachRemoved() Subscription {
+	s.mutex.Lock()
+	defer s.mutex.Unlock()
+	s.removed = true
+	sub := s.sub
+	s.sub = nil
+	return sub
+}
+
 func (s *SubscriptionData) isRemoved() bool {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
@@ -453,6 +464,12 @@ func (h *closeEventHandler) Error(err error) {
 		return
 	}
 	if !strings.Contains(err.Error(), "transport is closing") {
+		// the handler runs in the goroutine of the connection: the connection is closed without waiting for it
+		if conn := h.data.detachRemoved(); conn != nil {
+			if _, errC := conn.Cancel(); errC != nil {
+				log.Debugf("cannot cancel the connection of subscription %v: %v", data.ID, errC)
+			}
+		}
 		sub, errSub := h.deleteSub(h.ctx, data.ID, "")
 		if errSub == nil {
 			if err2 := cancelSubscription(h.ctx, h.emitEvent, sub); err2 != nil {
