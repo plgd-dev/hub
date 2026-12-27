@@ -195,14 +195,7 @@ func issuerNamesOfChains(chains [][]*x509.Certificate) []string {
 	return issuerNames
 }
 
-// selectEnrollmentGroup returns the enrollment group whose certificate signed the most specific
-// certificate of the chains. If the chains match enrollment groups of more than one owner, the device
-// cannot be assigned to an owner and an error is returned. Among several matching enrollment groups
-// of one owner, the most specific one (over all chains) is selected, and for equally specific groups the group with
-// the lowest ID, so the result depends neither on the order of the groups nor on the order of the chains.
-// Only a group whose trust configuration verified the device certificate (verifiedGroupIDs) is selected, all
-// matching groups are used to detect a conflict of owners. If the selected group has a file reference that is not
-// allowed, an error is returned: a less specific group is not used instead of it.
+// enrollmentGroupMatch is a group that matches a certificate at the depth in its chain.
 type enrollmentGroupMatch struct {
 	group *EnrollmentGroup
 	depth int
@@ -230,6 +223,14 @@ func (m enrollmentGroupMatch) isMoreSpecific(selected *enrollmentGroupMatch) boo
 		(m.depth == selected.depth && m.group.GetId() < selected.group.GetId())
 }
 
+// selectEnrollmentGroup returns the enrollment group whose certificate signed the most specific
+// certificate of the chains. If the chains match enrollment groups of more than one owner, the device
+// cannot be assigned to an owner and an error is returned. Among several matching enrollment groups
+// of one owner, the most specific one (over all chains) is selected, and for equally specific groups the group with
+// the lowest ID, so the result depends neither on the order of the groups nor on the order of the chains.
+// Only a group whose trust configuration verified the device certificate (verifiedGroupIDs) is selected, all
+// matching groups are used to detect a conflict of owners. If the selected group has a file reference that is not
+// allowed, an error is returned: a less specific group is not used instead of it.
 func selectEnrollmentGroup(chains [][]*x509.Certificate, groups []*EnrollmentGroup, verifiedGroupIDs []string) (*EnrollmentGroup, bool, error) {
 	var selected *enrollmentGroupMatch
 	matchedGroups := make(map[string][]string) // owner -> group IDs
