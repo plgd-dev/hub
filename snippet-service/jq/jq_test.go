@@ -206,21 +206,30 @@ func TestEvalJQCondition(t *testing.T) {
 		},
 		{
 			name: "cbor unknown tag",
-			jq:   `.n | type == "object"`,
+			jq:   `.n == null`,
 			content: &commands.Content{
 				ContentType: message.AppOcfCbor.String(),
 				Data:        decodeHex(t, "a1616ed86400"),
 			},
-			wantErr: true,
+			want: true,
+		},
+		{
+			name: "cbor unknown tag in another field",
+			jq:   `.a == 1`,
+			content: &commands.Content{
+				ContentType: message.AppOcfCbor.String(),
+				Data:        decodeHex(t, "a2616ed86400616101"),
+			},
+			want: true,
 		},
 		{
 			name: "cbor simple value",
-			jq:   `.n | type == "object"`,
+			jq:   `.n == null`,
 			content: &commands.Content{
 				ContentType: message.AppOcfCbor.String(),
 				Data:        decodeHex(t, "a1616ef0"),
 			},
-			wantErr: true,
+			want: true,
 		},
 		{
 			name: "nested json object",

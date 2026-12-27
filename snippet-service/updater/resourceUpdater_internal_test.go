@@ -54,13 +54,21 @@ func TestEvalJQConditionTimeBudget(t *testing.T) {
 	for ; budget > 0 && evaluations < 10; evaluations++ {
 		_, err := h.evalJQCondition(context.Background(), infinite, input, &budget)
 		require.ErrorIs(t, err, context.DeadlineExceeded)
+		require.True(t, isUndecided(err))
 	}
 	require.LessOrEqual(t, budget, time.Duration(0))
 	require.LessOrEqual(t, evaluations, 3)
 	// the budget is spent, so no more expressions are evaluated
 	_, err := h.evalJQCondition(context.Background(), `.value == 1`, input, &budget)
 	require.Error(t, err)
+	require.True(t, isUndecided(err))
 	require.Less(t, time.Since(start), 2*time.Second)
+
+	// an expression that fails is decided (it does not match)
+	budget = h.jq.GetEventTimeout()
+	_, err = h.evalJQCondition(context.Background(), `.value`, input, &budget)
+	require.Error(t, err)
+	require.False(t, isUndecided(err))
 
 	// a fast expression is evaluated within the budget
 	budget = h.jq.GetEventTimeout()

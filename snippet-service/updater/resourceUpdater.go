@@ -458,11 +458,19 @@ func decodeContent(content *commands.Content) (interface{}, error) {
 	return nil, fmt.Errorf("cannot decode content: %w", err)
 }
 
+var errEventTimeLimitExceeded = errors.New("time limit for evaluation of jq expressions of the event exceeded")
+
+// isUndecided returns true if the evaluation of a jq expression was stopped by a time limit, so the condition is
+// neither matched nor rejected.
+func isUndecided(err error) bool {
+	return errors.Is(err, errEventTimeLimitExceeded) || errors.Is(err, context.DeadlineExceeded)
+}
+
 // evalJQCondition evaluates the jq expression with the configured timeout, limited by the remaining budget, and
 // subtracts the time of the evaluation from the budget.
 func (h *ResourceUpdater) evalJQCondition(ctx context.Context, jqe string, v any, budget *time.Duration) (bool, error) {
 	if *budget <= 0 {
-		return false, errors.New("time limit for evaluation of jq expressions of the event exceeded")
+		return false, errEventTimeLimitExceeded
 	}
 	timeout := min(h.jq.GetTimeout(), *budget)
 	ctx, cancel := context.WithTimeout(ctx, timeout)
@@ -487,6 +495,9 @@ func (h *ResourceUpdater) applyConfigurationsByConditions(ctx context.Context, r
 
 	// the total time of evaluation of jq expressions for the event is limited
 	budget := h.jq.GetEventTimeout()
+	// configurations with a condition that was not decided within the time limits; the matched conditions of such a
+	// configuration could miss the token that works, so the configuration is not applied for the event
+	undecided := make(map[string]struct{})
 	eval := func(condition *pb.Condition) bool {
 		jqe := condition.GetJqExpressionFilter()
 		if jqe == "" {
@@ -495,6 +506,10 @@ func (h *ResourceUpdater) applyConfigurationsByConditions(ctx context.Context, r
 		ok, errE := h.evalJQCondition(ctx, jqe, rcData, &budget)
 		if errE != nil {
 			h.logger.Errorf("cannot evaluate jq expression of condition(%v): %w", condition.GetId(), errE)
+			// a condition without a token does not provide a token to the configuration
+			if isUndecided(errE) && condition.GetApiAccessToken() != "" {
+				undecided[condition.GetConfigurationId()] = struct{}{}
+			}
 			return false
 		}
 		return ok
@@ -515,6 +530,10 @@ func (h *ResourceUpdater) applyConfigurationsByConditions(ctx context.Context, r
 	// apply configurations to resources
 	var errs []error
 	for _, c := range confsWithConditions {
+		if _, ok := undecided[c.configuration.GetId()]; ok {
+			h.logger.Warnf("configuration(id:%v) for device %s is not applied: a condition was not evaluated within the time limit", c.configuration.GetId(), deviceID)
+			continue
+		}
 		if len(c.configuration.GetResources()) == 0 {
 			h.logger.Debugf("no resources found for configuration(id:%v) for device %s", c.configuration.GetId(), deviceID)
 			continue

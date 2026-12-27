@@ -16,7 +16,8 @@ import (
 //
 // Decoders produce other types for nested content: map[any]any for nested maps, []byte for byte strings,
 // time.Time for tagged times and big.Int for bignums. Maps with integer keys get decimal string keys, byte strings
-// are encoded to base64 and times to RFC 3339 strings in UTC. Other types return an error.
+// are encoded to base64 and times to RFC 3339 strings in UTC. Values of other types (e.g. an unknown CBOR tag) are
+// converted to null, so a filter that does not read them is not affected. Map keys of other types return an error.
 // The input is not modified.
 func normalize(v any) (any, error) {
 	return normalizeContext(context.Background(), v)
@@ -63,11 +64,16 @@ func (n *normalizer) normalize(v any) (any, error) {
 	case big.Int:
 		return normalizeBigInt(&v), nil
 	case []byte:
+		// the encoding of a large value is not interrupted, so the context is checked before it
+		if err := n.ctx.Err(); err != nil {
+			return nil, err
+		}
 		return base64.StdEncoding.EncodeToString(v), nil
 	case time.Time:
 		return v.UTC().Format(time.RFC3339Nano), nil
 	default:
-		return nil, fmt.Errorf("unsupported type %T", v)
+		// gojq cannot interpret the value
+		return nil, nil
 	}
 }
 

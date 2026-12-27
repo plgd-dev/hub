@@ -37,7 +37,7 @@ func compile(jq string) (*gojq.Code, error) {
 // EvalJQCondition evaluates the jq expression on the value and returns its first result, which must be a boolean.
 //
 // The evaluation is stopped when the context is done, so callers should set a deadline. The value is converted
-// to the types supported by gojq and an error is returned for a value that cannot be converted.
+// to the types supported by gojq, a value that cannot be converted is null.
 func EvalJQCondition(ctx context.Context, jq string, v any) (result bool, err error) {
 	defer func() {
 		// gojq panics on values of unsupported types, the evaluation must not crash the service
