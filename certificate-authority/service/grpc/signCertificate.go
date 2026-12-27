@@ -152,16 +152,22 @@ func (s *CertificateAuthorityServer) revokeSigningRecord(ctx context.Context, re
 func (s *CertificateAuthorityServer) checkCommonNameOwnership(ctx context.Context, signingRecord *pb.SigningRecord) error {
 	deviceID := signingRecord.GetDeviceId()
 	owner := signingRecord.GetOwner()
-	if deviceID == "" || deviceID == owner {
+	if deviceID == "" || deviceID == canonicalOwnerUUID(owner) {
 		return nil
 	}
 	errBelongsToAnotherOwner := fmt.Errorf("common name %v belongs to another owner", signingRecord.GetCommonName())
-	// the UUID is the owner UUID of another owner which has signing records
-	err := s.store.LoadSigningRecords(ctx, deviceID, &store.SigningRecordsQuery{}, func(*store.SigningRecord) error {
-		return errBelongsToAnotherOwner
-	})
-	if err != nil {
-		return err
+	// the UUID is the owner UUID of another owner which has signing records (the owner UUID is stored as it is in the
+	// token, so the representations of the UUID are looked up)
+	for _, ownerID := range ownerUUIDRepresentations(deviceID) {
+		if ownerID == owner {
+			continue
+		}
+		err := s.store.LoadSigningRecords(ctx, ownerID, &store.SigningRecordsQuery{}, func(*store.SigningRecord) error {
+			return errBelongsToAnotherOwner
+		})
+		if err != nil {
+			return err
+		}
 	}
 	// the UUID is used by an active signing record of another owner
 	now := time.Now().UnixNano()
@@ -220,4 +226,25 @@ func (s *CertificateAuthorityServer) SignCertificate(ctx context.Context, req *p
 	return &pb.SignCertificateResponse{
 		Certificate: cert,
 	}, nil
+}
+
+// canonicalOwnerUUID returns the canonical form of an owner UUID (the owner is returned unchanged if it is not a UUID).
+func canonicalOwnerUUID(owner string) string {
+	if u, err := uuid.Parse(owner); err == nil {
+		return u.String()
+	}
+	return owner
+}
+
+// ownerUUIDRepresentations returns the representations of the UUID which are kept as owner UUIDs (an owner which is
+// a UUID is used as it is in the token): hyphenated, with braces, URN and without hyphens, in lower and upper case.
+func ownerUUIDRepresentations(id string) []string {
+	lower := strings.ToLower(id)
+	compact := strings.ReplaceAll(lower, "-", "")
+	forms := []string{lower, "{" + lower + "}", "urn:uuid:" + lower, compact}
+	out := make([]string, 0, 2*len(forms))
+	for _, f := range forms {
+		out = append(out, f, strings.ToUpper(f))
+	}
+	return out
 }

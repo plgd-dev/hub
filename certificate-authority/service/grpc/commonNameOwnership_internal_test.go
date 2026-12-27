@@ -230,6 +230,8 @@ func TestSignCommonNameOwnership(t *testing.T) {
 	const attacker = "attacker-user"
 	victimUUID := events.OwnerToUUID(victim)
 	attackerUUID := events.OwnerToUUID(attacker)
+	upperOwnerUUID := uuid.NewString()
+	upperOwner := strings.ToUpper(upperOwnerUUID)
 	victimDeviceID := uuid.NewString()
 	freeDeviceID := uuid.NewString()
 	expiredDeviceID := uuid.NewString()
@@ -299,6 +301,17 @@ func TestSignCommonNameOwnership(t *testing.T) {
 			steps: []step{
 				{owner: attacker, commonName: "aa"},
 				{owner: victim, commonName: "aa"},
+			},
+		},
+		{
+			name: "owner UUID of another owner stored in upper case",
+			setup: []step{
+				{owner: upperOwner, commonName: ""},
+			},
+			steps: []step{
+				{owner: attacker, commonName: "uuid:" + upperOwnerUUID, wantErr: true},
+				// the owner UUID of the caller in another representation
+				{owner: upperOwner, commonName: "uuid:" + upperOwnerUUID},
 			},
 		},
 		{
