@@ -52,8 +52,9 @@ func (s *SubscriptionManager) SubscribeToDevice(ctx context.Context, deviceID st
 		s.withdrawPending(correlationID)
 		return fmt.Errorf("cannot subscribe to device %v: %w", deviceID, err)
 	}
-	_, _, err = s.store.LoadOrCreateSubscription(sub)
+	err = s.storeSubscribed(sub)
 	if err != nil {
+		s.withdrawPending(correlationID)
 		var errs []error
 		errs = append(errs, fmt.Errorf("cannot store subscription to DB: %w", err))
 		if err2 := cancelDeviceSubscription(ctx, s.tracerProvider, linkedAccount, linkedCloud, deviceID, sub.ID); err2 != nil {

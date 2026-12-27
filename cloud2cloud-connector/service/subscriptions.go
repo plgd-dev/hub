@@ -228,8 +228,26 @@ func (s *SubscriptionManager) bindSubscription(subData SubscriptionData, subscri
 		return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: duplicit subscription(CorrelationID %v, ID: %v)",
 			correlationID, subscriptionID, newSubscription.subscription.CorrelationID, newSubscription.subscription.ID)
 	}
-	subData.subscription = newSubscription.subscription
-	return subData, nil
+	// the stored data contain the current linked account (e.g. refreshed tokens)
+	return newSubscription, nil
+}
+
+// storeSubscribed stores the subscription after the linked cloud accepted it. A pending subscription that was bound by
+// its first event is already stored. A subscription that is not pending anymore and is not stored was withdrawn or
+// removed (e.g. canceled by an event), so it is not created again.
+func (s *SubscriptionManager) storeSubscribed(sub Subscription) error {
+	s.pendingLock.Lock()
+	defer s.pendingLock.Unlock()
+	if s.cache.Load(sub.CorrelationID) == nil {
+		bound, ok := s.store.LoadSubscription(sub.ID)
+		if !ok || bound.subscription.CorrelationID != sub.CorrelationID {
+			return fmt.Errorf("subscription(CorrelationID: %v, ID: %v) is not pending anymore", sub.CorrelationID, sub.ID)
+		}
+		return nil
+	}
+	_, _, err := s.store.LoadOrCreateSubscription(sub)
+	s.cache.Delete(sub.CorrelationID)
+	return err
 }
 
 // withdrawPending removes a pending subscription, an event received later does not bind it.

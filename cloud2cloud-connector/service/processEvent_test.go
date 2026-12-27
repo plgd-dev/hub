@@ -229,3 +229,47 @@ func TestBindSubscriptionConcurrentEvents(t *testing.T) {
 	require.True(t, ok)
 	require.Nil(t, rh.subManager.cache.Load("pending"))
 }
+
+func TestStoreSubscribed(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	// the linked account has one devices subscription
+	_, ok := rh.store.PullOutSubscription("sub")
+	require.True(t, ok)
+	sub := Subscription{
+		ID:              "new",
+		Type:            Type_Devices,
+		LinkedAccountID: "victimAccount",
+		LinkedCloudID:   "cloud",
+		SigningSecret:   testSigningSecret,
+		CorrelationID:   "pending",
+	}
+	// the subscription is stored and is not pending anymore, so an event received later does not create it again
+	rh.subManager.cache.LoadOrStore("pending", cache.NewElement(SubscriptionData{subscription: sub}, time.Now().Add(time.Minute), nil))
+	require.NoError(t, rh.subManager.storeSubscribed(sub))
+	require.Nil(t, rh.subManager.cache.Load("pending"))
+	_, ok = rh.store.LoadSubscription("new")
+	require.True(t, ok)
+
+	// the subscription is removed (e.g. canceled): an event for it is not accepted
+	_, ok = rh.store.PullOutSubscription("new")
+	require.True(t, ok)
+	_, isPending, err := rh.subManager.lookupSubscriptionData("new", "pending")
+	require.Error(t, err)
+	require.False(t, isPending)
+
+	// a pending subscription bound by its first event is already stored
+	sub.CorrelationID = "pending2"
+	rh.subManager.cache.LoadOrStore("pending2", cache.NewElement(SubscriptionData{subscription: sub}, time.Now().Add(time.Minute), nil))
+	subData, _, err := rh.subManager.lookupSubscriptionData("new", "pending2")
+	require.NoError(t, err)
+	_, err = rh.subManager.bindSubscription(subData, "new", "pending2")
+	require.NoError(t, err)
+	require.NoError(t, rh.subManager.storeSubscribed(sub))
+
+	// a subscription bound and then canceled before the subscribe stores it is not created again
+	_, ok = rh.store.PullOutSubscription("new")
+	require.True(t, ok)
+	require.Error(t, rh.subManager.storeSubscribed(sub))
+	_, ok = rh.store.LoadSubscription("new")
+	require.False(t, ok)
+}
