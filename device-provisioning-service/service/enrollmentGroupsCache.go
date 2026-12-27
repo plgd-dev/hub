@@ -203,38 +203,56 @@ func issuerNamesOfChains(chains [][]*x509.Certificate) []string {
 // Only a group whose trust configuration verified the device certificate (verifiedGroupIDs) is selected, all
 // matching groups are used to detect a conflict of owners. If the selected group has a file reference that is not
 // allowed, an error is returned: a less specific group is not used instead of it.
-func selectEnrollmentGroup(chains [][]*x509.Certificate, groups []*EnrollmentGroup, verifiedGroupIDs []string) (*EnrollmentGroup, bool, error) {
-	var selected *EnrollmentGroup
-	selectedDepth := 0
-	matchedGroups := make(map[string][]string) // owner -> group IDs
+type enrollmentGroupMatch struct {
+	group *EnrollmentGroup
+	depth int
+}
+
+// matchEnrollmentGroups returns the groups whose lead certificate name and leaf certificate match a certificate of the
+// chains, with the depth of the certificate in its chain.
+func matchEnrollmentGroups(chains [][]*x509.Certificate, groups []*EnrollmentGroup) []enrollmentGroupMatch {
+	var matches []enrollmentGroupMatch
 	for _, chain := range chains {
 		for depth, cert := range chain {
 			for _, g := range groups {
-				if g.GetAttestationMechanism().GetX509().GetLeadCertificateName() != cert.Issuer.CommonName ||
-					!compareEnrollmentGroupLeafCertificate(cert, g) {
-					continue
-				}
-				if !slices.Contains(matchedGroups[g.GetOwner()], g.GetId()) {
-					matchedGroups[g.GetOwner()] = append(matchedGroups[g.GetOwner()], g.GetId())
-				}
-				if !slices.Contains(verifiedGroupIDs, g.GetId()) {
-					continue
-				}
-				if selected == nil || depth < selectedDepth || (depth == selectedDepth && g.GetId() < selected.GetId()) {
-					selected = g
-					selectedDepth = depth
+				if g.GetAttestationMechanism().GetX509().GetLeadCertificateName() == cert.Issuer.CommonName &&
+					compareEnrollmentGroupLeafCertificate(cert, g) {
+					matches = append(matches, enrollmentGroupMatch{group: g, depth: depth})
 				}
 			}
+		}
+	}
+	return matches
+}
+
+func (m enrollmentGroupMatch) isMoreSpecific(selected *enrollmentGroupMatch) bool {
+	return selected == nil || m.depth < selected.depth ||
+		(m.depth == selected.depth && m.group.GetId() < selected.group.GetId())
+}
+
+func selectEnrollmentGroup(chains [][]*x509.Certificate, groups []*EnrollmentGroup, verifiedGroupIDs []string) (*EnrollmentGroup, bool, error) {
+	var selected *enrollmentGroupMatch
+	matchedGroups := make(map[string][]string) // owner -> group IDs
+	for _, m := range matchEnrollmentGroups(chains, groups) {
+		g := m.group
+		if !slices.Contains(matchedGroups[g.GetOwner()], g.GetId()) {
+			matchedGroups[g.GetOwner()] = append(matchedGroups[g.GetOwner()], g.GetId())
+		}
+		if slices.Contains(verifiedGroupIDs, g.GetId()) && m.isMoreSpecific(selected) {
+			selected = &m
 		}
 	}
 	if len(matchedGroups) > 1 {
 		log.Warnf("certificate chain matches enrollment groups of several owners %v, the device cannot be provisioned until the conflict is resolved", matchedGroups)
 		return nil, false, errors.New("certificate chain matches enrollment groups of several owners")
 	}
-	if selected != nil && selected.fileReferenceErr != nil {
-		return nil, false, fmt.Errorf("enrollment group %v: %w", selected.GetId(), selected.fileReferenceErr)
+	if selected == nil {
+		return nil, false, nil
 	}
-	return selected, selected != nil, nil
+	if selected.group.fileReferenceErr != nil {
+		return nil, false, fmt.Errorf("enrollment group %v: %w", selected.group.GetId(), selected.group.fileReferenceErr)
+	}
+	return selected.group, true, nil
 }
 
 // GetEnrollmentGroup finds the enrollment group for the verified device. The enrollment groups are loaded from the

@@ -12,7 +12,10 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-const errHubNotFoundFmt = "hub('%v'): not found"
+const (
+	errHubNotFoundFmt = "hub('%v'): not found"
+	errHubFmt         = "hub('%v'): %v"
+)
 
 func (d *DeviceProvisionServiceServer) loadHub(ctx context.Context, owner string, id string) (*pb.Hub, error) {
 	var res pb.Hub
@@ -25,7 +28,7 @@ func (d *DeviceProvisionServiceServer) loadHub(ctx context.Context, owner string
 		if errors.Is(err, mongo.ErrNilDocument) {
 			return nil, status.Errorf(codes.NotFound, errHubNotFoundFmt, id)
 		}
-		return nil, status.Errorf(codes.InvalidArgument, "hub('%v'): %v", id, err)
+		return nil, status.Errorf(codes.InvalidArgument, errHubFmt, id, err)
 	}
 	if !ok {
 		return nil, status.Errorf(codes.NotFound, errHubNotFoundFmt, id)
@@ -49,14 +52,14 @@ func (d *DeviceProvisionServiceServer) UpdateHub(ctx context.Context, req *pb.Up
 		Owner:                owner,
 	}
 	if err = pb.ValidateNoFileReferences(h.FileReferences()); err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "hub('%v'): %v", req.GetId(), err)
+		return nil, status.Errorf(codes.InvalidArgument, errHubFmt, req.GetId(), err)
 	}
 	err = d.store.UpdateHub(ctx, owner, h)
 	if err != nil {
 		if errors.Is(err, mongo.ErrNilDocument) {
 			return nil, status.Errorf(codes.NotFound, errHubNotFoundFmt, req.GetId())
 		}
-		return nil, status.Errorf(codes.InvalidArgument, "hub('%v'): %v", req.GetId(), err)
+		return nil, status.Errorf(codes.InvalidArgument, errHubFmt, req.GetId(), err)
 	}
 	return d.loadHub(ctx, owner, req.GetId())
 }

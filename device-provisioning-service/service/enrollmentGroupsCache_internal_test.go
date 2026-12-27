@@ -221,7 +221,7 @@ func TestSelectEnrollmentGroup(t *testing.T) {
 }
 
 // crossCertificate issues a certificate for the subject and the key of the certificate by another issuer.
-func crossCertificate(t *testing.T, c testCert, issuer testCert) *x509.Certificate {
+func crossCertificate(t *testing.T, c, issuer testCert) *x509.Certificate {
 	t.Helper()
 	tmpl := *c.cert
 	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
