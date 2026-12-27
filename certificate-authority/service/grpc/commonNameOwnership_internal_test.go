@@ -315,6 +315,17 @@ func TestSignCommonNameOwnership(t *testing.T) {
 			},
 		},
 		{
+			name: "owner UUID of another owner claimed by another representation",
+			setup: []step{
+				{owner: victimUUID, commonName: ""},
+			},
+			steps: []step{
+				{owner: "{" + victimUUID + "}", commonName: "uuid:" + victimUUID, wantErr: true},
+				{owner: strings.ToUpper(victimUUID), commonName: "uuid:" + victimUUID, wantErr: true},
+				{owner: "urn:uuid:" + victimUUID, commonName: "uuid:" + victimUUID, wantErr: true},
+			},
+		},
+		{
 			name: "expired device record of another owner",
 			setup: []step{
 				{owner: victim, commonName: "uuid:" + expiredDeviceID},

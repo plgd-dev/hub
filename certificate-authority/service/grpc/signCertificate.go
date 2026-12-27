@@ -152,9 +152,11 @@ func (s *CertificateAuthorityServer) revokeSigningRecord(ctx context.Context, re
 func (s *CertificateAuthorityServer) checkCommonNameOwnership(ctx context.Context, signingRecord *pb.SigningRecord) error {
 	deviceID := signingRecord.GetDeviceId()
 	owner := signingRecord.GetOwner()
-	if deviceID == "" || deviceID == canonicalOwnerUUID(owner) {
+	if deviceID == "" || deviceID == owner {
 		return nil
 	}
+	// another representation of the owner UUID of the caller is checked as any other UUID (another owner can use
+	// another representation of the UUID)
 	errBelongsToAnotherOwner := fmt.Errorf("common name %v belongs to another owner", signingRecord.GetCommonName())
 	// the UUID is the owner UUID of another owner which has signing records (the owner UUID is stored as it is in the
 	// token, so the representations of the UUID are looked up)
@@ -228,23 +230,17 @@ func (s *CertificateAuthorityServer) SignCertificate(ctx context.Context, req *p
 	}, nil
 }
 
-// canonicalOwnerUUID returns the canonical form of an owner UUID (the owner is returned unchanged if it is not a UUID).
-func canonicalOwnerUUID(owner string) string {
-	if u, err := uuid.Parse(owner); err == nil {
-		return u.String()
-	}
-	return owner
-}
-
 // ownerUUIDRepresentations returns the representations of the UUID which are kept as owner UUIDs (an owner which is
 // a UUID is used as it is in the token): hyphenated, with braces, URN and without hyphens, in lower and upper case.
 func ownerUUIDRepresentations(id string) []string {
 	lower := strings.ToLower(id)
 	compact := strings.ReplaceAll(lower, "-", "")
 	forms := []string{lower, "{" + lower + "}", "urn:uuid:" + lower, compact}
-	out := make([]string, 0, 2*len(forms))
+	upper := strings.ToUpper(lower)
+	out := make([]string, 0, 2*len(forms)+1)
 	for _, f := range forms {
 		out = append(out, f, strings.ToUpper(f))
 	}
-	return out
+	// the URN prefix in lower case with the UUID in upper case
+	return append(out, "urn:uuid:"+upper)
 }
