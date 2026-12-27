@@ -64,10 +64,10 @@ func newStore(ctx context.Context, config StorageConfig, fileWatcher *fsnotify.W
 	})
 	// the ownership check finds the records of a device by the device ID: records stored without it (a common name in
 	// a form that was not taken as the device ID) get it before the service signs certificates
+	// a failure does not stop the service: the records are processed again at the next start
 	n, err := db.BackfillDeviceIDs(ctx, grpcService.DeviceIDFromCommonName)
 	if err != nil {
-		fl.Execute()
-		return nil, nil, fmt.Errorf("cannot set the device IDs of the signing records: %w", err)
+		log.Errorf("cannot set the device IDs of the signing records: %v", err)
 	}
 	if n > 0 {
 		log.Infof("device IDs of %v signing records were set", n)

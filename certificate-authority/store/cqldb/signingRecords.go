@@ -467,7 +467,12 @@ func (i *SigningRecordsIterator) Err() error {
 func (s *Store) BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName func(commonName string) (string, bool)) (int64, error) {
 	// the device ID is not indexed: all records are read
 	iter := s.Session().Query(cqldb.SelectCommand + " " + dataKey + " " + cqldb.FromClause + " " + s.Table()).WithContext(ctx).Iter()
-	var updates []*store.SigningRecord
+	type update struct {
+		record *store.SigningRecord
+		data   []byte
+	}
+	var updates []update
+	now := time.Now().UnixNano()
 	var data []byte
 	for iter.Scan(&data) {
 		var sr store.SigningRecord
@@ -475,7 +480,7 @@ func (s *Store) BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName fu
 			log.Errorf("cannot decode signing record: %v", err)
 			continue
 		}
-		if sr.GetDeviceId() != "" {
+		if sr.GetDeviceId() != "" || sr.GetCredential().GetValidUntilDate() <= now {
 			continue
 		}
 		deviceID, ok := deviceIDFromCommonName(sr.GetCommonName())
@@ -483,18 +488,44 @@ func (s *Store) BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName fu
 			continue
 		}
 		sr.DeviceId = deviceID
-		updates = append(updates, &sr)
+		updates = append(updates, update{record: &sr, data: append([]byte(nil), data...)})
 	}
 	if err := iter.Close(); err != nil {
 		return 0, err
 	}
 	var count int64
-	for _, sr := range updates {
-		// the record is stored again with the device ID (the primary key is not changed)
-		if err := s.UpdateSigningRecord(ctx, sr); err != nil {
-			return count, err
+	for _, u := range updates {
+		applied, err := s.setDeviceID(ctx, u.record, u.data)
+		if err != nil {
+			log.Errorf("cannot set the device ID of signing record %v: %v", u.record.GetId(), err)
+			continue
 		}
-		count++
+		if applied {
+			count++
+		}
 	}
 	return count, nil
+}
+
+// setDeviceID stores the record with the device ID if the stored data were not changed meanwhile (e.g. the record was
+// deleted). Like the other records of devices, the record does not expire.
+func (s *Store) setDeviceID(ctx context.Context, sr *store.SigningRecord, oldData []byte) (bool, error) {
+	if err := sr.Validate(); err != nil {
+		return false, err
+	}
+	data, err := utils.Marshal(sr)
+	if err != nil {
+		return false, err
+	}
+	deviceID, err := gocql.ParseUUID(sr.GetDeviceId())
+	if err != nil {
+		return false, err
+	}
+	id, err := gocql.ParseUUID(sr.GetId())
+	if err != nil {
+		return false, err
+	}
+	q := "UPDATE " + s.Table() + " USING TTL 0 SET " + deviceIDKey + "=?," + dataKey + "=? WHERE " +
+		idKey + "=? AND " + ownerKey + "=? AND " + commonNameKey + "=? IF " + dataKey + "=?"
+	return s.Session().Query(q, deviceID, data, id, sr.GetOwner(), sr.GetCommonName(), oldData).WithContext(ctx).ScanCAS(nil)
 }

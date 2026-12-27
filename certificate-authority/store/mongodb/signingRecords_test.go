@@ -514,6 +514,10 @@ func TestStoreBackfillDeviceIDs(t *testing.T) {
 	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff1", "UUID:9D017FAD-2961-4FCC-94A9-1E1291A88FFD")))
 	// a record whose common name is not a UUID
 	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff2", "uuid:not-a-uuid")))
+	// an expired record is not used by the ownership check: it stays a non-device record removed by the clean-up
+	expired := newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff3", "uuid:"+deviceID)
+	expired.Credential.ValidUntilDate = time.Now().Add(-time.Hour).UnixNano()
+	require.NoError(t, s.UpdateSigningRecord(ctx, expired))
 
 	deviceIDFromCommonName := func(commonName string) (string, bool) {
 		if strings.EqualFold(commonName, "uuid:"+deviceID) {
@@ -538,4 +542,9 @@ func TestStoreBackfillDeviceIDs(t *testing.T) {
 	n, err = s.BackfillDeviceIDs(ctx, deviceIDFromCommonName)
 	require.NoError(t, err)
 	require.Equal(t, int64(0), n)
+
+	// the expired record is removed by the clean-up of non-device records
+	n, err = s.DeleteNonDeviceExpiredRecords(ctx, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n)
 }

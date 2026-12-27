@@ -7,6 +7,7 @@ import (
 
 	"github.com/plgd-dev/hub/v2/certificate-authority/pb"
 	"github.com/plgd-dev/hub/v2/certificate-authority/store"
+	"github.com/plgd-dev/hub/v2/pkg/log"
 	pkgMongo "github.com/plgd-dev/hub/v2/pkg/mongodb"
 	"go.mongodb.org/mongo-driver/bson"
 	"go.mongodb.org/mongo-driver/mongo"
@@ -200,9 +201,11 @@ func (s *Store) BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName fu
 	}
 	col := s.Collection(signingRecordsCol)
 	// the common names that consumers can read as a UUID start with "uuid:" in any case
+	// expired records are not used by the ownership check and they are removed by the clean-up of non-device records
 	cur, err := col.Find(ctx, bson.M{
 		pkgMongo.Or:         noDeviceID,
 		store.CommonNameKey: bson.M{"$regex": "^uuid:", "$options": "i"},
+		store.CredentialKey + "." + store.ValidUntilDateKey: bson.M{"$gt": time.Now().UnixNano()},
 	}, options.Find().SetProjection(bson.M{pkgMongo.IDKey: 1, store.CommonNameKey: 1}))
 	if err != nil {
 		return 0, err
@@ -225,7 +228,8 @@ func (s *Store) BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName fu
 		res, errU := col.UpdateOne(ctx, bson.M{pkgMongo.IDKey: r.ID, pkgMongo.Or: noDeviceID},
 			bson.M{pkgMongo.Set: bson.M{store.DeviceIDKey: deviceID}})
 		if errU != nil {
-			return count, errU
+			log.Errorf("cannot set the device ID of signing record %v: %v", r.ID, errU)
+			continue
 		}
 		count += res.ModifiedCount
 	}
