@@ -22,6 +22,10 @@ import (
 
 // newDeviceCert returns a device certificate signed by the intermediate CA of the tests
 func newDeviceCert(t *testing.T) *x509.Certificate {
+	return newDeviceCertWithValidity(t, time.Now().Add(-time.Hour), time.Now().Add(time.Hour))
+}
+
+func newDeviceCertWithValidity(t *testing.T, notBefore, notAfter time.Time) *x509.Certificate {
 	signerCerts, err := security.LoadX509(os.Getenv("TEST_DPS_INTERMEDIATE_CA_CERT"))
 	require.NoError(t, err)
 	require.NotEmpty(t, signerCerts)
@@ -32,8 +36,8 @@ func newDeviceCert(t *testing.T) *x509.Certificate {
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(time.Now().UnixNano()),
 		Subject:      pkix.Name{CommonName: "uuid:" + uuid.NewString()},
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(time.Hour),
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}
 	raw, err := x509.CreateCertificate(rand.Reader, template, signerCerts[0], &key.PublicKey, signerKey)
@@ -51,9 +55,11 @@ func TestGetEnrollmentGroupCandidateNotLoaded(t *testing.T) {
 
 	allowed := test.NewEnrollmentGroup(t, uuid.NewString(), test.DPSOwner)
 	require.NoError(t, store.CreateEnrollmentGroup(ctx, allowed.GetOwner(), allowed))
+	device := newDeviceCert(t)
 	peer := &service.VerifiedPeer{
-		Chains:   [][]*x509.Certificate{{newDeviceCert(t)}},
-		GroupIDs: []string{allowed.GetId()},
+		Chains:       [][]*x509.Certificate{{device}},
+		GroupIDs:     []string{allowed.GetId()},
+		Certificates: []*x509.Certificate{device},
 	}
 	egCache := service.NewEnrollmentGroupsCache(ctx, time.Minute, store, service.FileReferenceAllowlist{}, log.Get())
 	defer egCache.Close()
@@ -97,9 +103,10 @@ func TestGetEnrollmentGroupPresentedCandidateNotLoaded(t *testing.T) {
 
 	// the group is not a candidate of the verified chain
 	peer := &service.VerifiedPeer{
-		Chains:      [][]*x509.Certificate{{device}},
-		GroupIDs:    []string{allowed.GetId()},
-		IssuerNames: []string{device.Issuer.CommonName},
+		Chains:       [][]*x509.Certificate{{device}},
+		GroupIDs:     []string{allowed.GetId()},
+		Certificates: []*x509.Certificate{device},
+		IssuerNames:  []string{device.Issuer.CommonName},
 	}
 	g, ok, err := egCache.GetEnrollmentGroup(ctx, peer)
 	require.NoError(t, err)
@@ -110,5 +117,60 @@ func TestGetEnrollmentGroupPresentedCandidateNotLoaded(t *testing.T) {
 	peer.IssuerNames = append(peer.IssuerNames, altRoots[0].Subject.CommonName)
 	_, ok, err = egCache.GetEnrollmentGroup(ctx, peer)
 	require.Error(t, err)
+	require.False(t, ok)
+}
+
+func TestGetEnrollmentGroupChangedAfterVerification(t *testing.T) {
+	store, tearDown := test.NewMongoStore(t)
+	defer tearDown()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second*20)
+	defer cancel()
+
+	group := test.NewEnrollmentGroup(t, uuid.NewString(), test.DPSOwner)
+	require.NoError(t, store.CreateEnrollmentGroup(ctx, group.GetOwner(), group))
+	device := newDeviceCert(t)
+	peer := &service.VerifiedPeer{
+		Chains:       [][]*x509.Certificate{{device}},
+		GroupIDs:     []string{group.GetId()},
+		Certificates: []*x509.Certificate{device},
+	}
+	egCache := service.NewEnrollmentGroupsCache(ctx, time.Minute, store, service.FileReferenceAllowlist{}, log.Get())
+	defer egCache.Close()
+
+	g, ok, err := egCache.GetEnrollmentGroup(ctx, peer)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, group.GetId(), g.GetId())
+
+	// a peer without the presented certificates is not verified by any group
+	_, ok, err = egCache.GetEnrollmentGroup(ctx, &service.VerifiedPeer{
+		Chains:   peer.Chains,
+		GroupIDs: peer.GroupIDs,
+	})
+	require.NoError(t, err)
+	require.False(t, ok)
+
+	// the trust configuration of the group is changed after the verification of the device: the group does not
+	// verify the device anymore, so it is not selected with the result of the verification
+	// the midpoint of the validity is in the validity of the intermediate CA (it is generated for the tests)
+	signerCerts, err := security.LoadX509(os.Getenv("TEST_DPS_INTERMEDIATE_CA_CERT"))
+	require.NoError(t, err)
+	require.NotEmpty(t, signerCerts)
+	expired := newDeviceCertWithValidity(t, signerCerts[0].NotBefore, time.Now().Add(-time.Second))
+	group.GetAttestationMechanism().GetX509().ExpiredCertificateEnabled = true
+	require.NoError(t, store.UpdateEnrollmentGroup(ctx, group.GetOwner(), group))
+	peer = &service.VerifiedPeer{
+		Chains:       [][]*x509.Certificate{{expired}},
+		GroupIDs:     []string{group.GetId()},
+		Certificates: []*x509.Certificate{expired},
+	}
+	g, ok, err = egCache.GetEnrollmentGroup(ctx, peer)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, group.GetId(), g.GetId())
+	group.GetAttestationMechanism().GetX509().ExpiredCertificateEnabled = false
+	require.NoError(t, store.UpdateEnrollmentGroup(ctx, group.GetOwner(), group))
+	_, ok, err = egCache.GetEnrollmentGroup(ctx, peer)
+	require.NoError(t, err)
 	require.False(t, ok)
 }

@@ -27,6 +27,9 @@ type AuthHandler interface {
 type VerifiedPeer struct {
 	Chains   [][]*x509.Certificate
 	GroupIDs []string
+	// Certificates are the certificates presented by the peer, the selected enrollment group verifies them again, so
+	// a group that was changed after the verification is not used with the result of the verification
+	Certificates []*x509.Certificate
 	// IssuerNames are the issuer names of the certificates presented by the peer, the enrollment groups with these
 	// lead certificate names are candidates also if they did not verify the device
 	IssuerNames []string
@@ -70,6 +73,18 @@ func verifyChain(certificates, certificatesAuthority []*x509.Certificate, curren
 	return chains, nil
 }
 
+// verifyByEnrollmentGroup verifies the certificates by the trust configuration of the enrollment group.
+func verifyByEnrollmentGroup(certs []*x509.Certificate, g *EnrollmentGroup) ([][]*x509.Certificate, error) {
+	if len(certs) == 0 {
+		return nil, errors.New("empty certificates")
+	}
+	currentTime := time.Now()
+	if g.GetAttestationMechanism().GetX509().GetExpiredCertificateEnabled() {
+		currentTime = certs[0].NotBefore.Add(certs[0].NotAfter.Sub(certs[0].NotBefore) / 2)
+	}
+	return verifyChain(certs, g.AttestationMechanismX509CertificateChain, currentTime)
+}
+
 type DefaultAuthHandler struct {
 	config                Config
 	enrollmentGroupsCache *EnrollmentGroupsCache
@@ -110,11 +125,7 @@ func (d DefaultAuthHandler) VerifyPeer(ctx context.Context, rawCerts [][]byte) (
 	var verifiedChains [][]*x509.Certificate
 	var verifiedGroupIDs []string
 	err := d.enrollmentGroupsCache.GetEnrollmentGroupsByIssuerNames(ctx, issuerNames, func(g *EnrollmentGroup) bool {
-		currentTime := time.Now()
-		if g.GetAttestationMechanism().GetX509().GetExpiredCertificateEnabled() {
-			currentTime = certs[0].NotBefore.Add(certs[0].NotAfter.Sub(certs[0].NotBefore) / 2)
-		}
-		chains, err := verifyChain(certs, g.AttestationMechanismX509CertificateChain, currentTime)
+		chains, err := verifyByEnrollmentGroup(certs, g)
 		if err == nil {
 			verifiedChains = appendChains(verifiedChains, chains)
 			if !slices.Contains(verifiedGroupIDs, g.GetId()) {
@@ -129,7 +140,7 @@ func (d DefaultAuthHandler) VerifyPeer(ctx context.Context, rawCerts [][]byte) (
 	if len(verifiedChains) == 0 {
 		return nil, pkgX509.NewError([][]*x509.Certificate{certs}, errors.New("untrusted certificate"))
 	}
-	return &VerifiedPeer{Chains: verifiedChains, GroupIDs: verifiedGroupIDs, IssuerNames: issuerNames}, nil
+	return &VerifiedPeer{Chains: verifiedChains, GroupIDs: verifiedGroupIDs, Certificates: certs, IssuerNames: issuerNames}, nil
 }
 
 func (d DefaultAuthHandler) VerifyConnection(tls.ConnectionState) error {

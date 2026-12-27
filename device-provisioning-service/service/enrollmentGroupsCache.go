@@ -288,7 +288,20 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 		log.Warnf("the device cannot be provisioned until the enrollment group can be loaded: %v", loadErr)
 		return nil, false, loadErr
 	}
-	return selectEnrollmentGroup(chains, groups, peer.GroupIDs)
+	// the groups are loaded again, so a group verified the device only if its current trust configuration verifies
+	// the presented certificates (e.g. the acceptance of expired certificates was disabled after the verification)
+	verifiedGroupIDs := make([]string, 0, len(peer.GroupIDs))
+	for _, g := range groups {
+		if !slices.Contains(peer.GroupIDs, g.GetId()) {
+			continue
+		}
+		if _, err := verifyByEnrollmentGroup(peer.Certificates, g); err != nil {
+			log.Debugf("enrollment group %v does not verify the device anymore: %v", g.GetId(), err)
+			continue
+		}
+		verifiedGroupIDs = append(verifiedGroupIDs, g.GetId())
+	}
+	return selectEnrollmentGroup(chains, groups, verifiedGroupIDs)
 }
 
 func (c *EnrollmentGroupsCache) CheckExpirations(t time.Time) {
