@@ -27,6 +27,9 @@ type AuthHandler interface {
 type VerifiedPeer struct {
 	Chains   [][]*x509.Certificate
 	GroupIDs []string
+	// IssuerNames are the issuer names of the certificates presented by the peer, the enrollment groups with these
+	// lead certificate names are candidates also if they did not verify the device
+	IssuerNames []string
 }
 
 func equalChains(a, b []*x509.Certificate) bool {
@@ -126,7 +129,7 @@ func (d DefaultAuthHandler) VerifyPeer(ctx context.Context, rawCerts [][]byte) (
 	if len(verifiedChains) == 0 {
 		return nil, pkgX509.NewError([][]*x509.Certificate{certs}, errors.New("untrusted certificate"))
 	}
-	return &VerifiedPeer{Chains: verifiedChains, GroupIDs: verifiedGroupIDs}, nil
+	return &VerifiedPeer{Chains: verifiedChains, GroupIDs: verifiedGroupIDs, IssuerNames: issuerNames}, nil
 }
 
 func (d DefaultAuthHandler) VerifyConnection(tls.ConnectionState) error {

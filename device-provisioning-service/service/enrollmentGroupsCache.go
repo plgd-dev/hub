@@ -247,7 +247,13 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 		return nil, false, nil
 	}
 	chains := peer.Chains
+	// the candidates of the presented certificates and of the verified chains
 	issuerNames := issuerNamesOfChains(chains)
+	for _, name := range peer.IssuerNames {
+		if !slices.Contains(issuerNames, name) {
+			issuerNames = append(issuerNames, name)
+		}
+	}
 	if len(issuerNames) == 0 {
 		return nil, false, nil
 	}
