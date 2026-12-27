@@ -80,13 +80,18 @@ func (s *SubscriptionData) restore() {
 	s.removed = false
 }
 
-// clearConnection drops a dead connection without marking the subscription removed, so Run can reconnect it.
-func (s *SubscriptionData) clearConnection() Subscription {
+// releaseConnection marks the connection of the handler closed and drops it, if it is attached, without marking the
+// subscription removed (Run connects the subscription again). The connection of another handler is not dropped, and
+// a connection closed before it is attached is not attached.
+func (s *SubscriptionData) releaseConnection(h *closeEventHandler) Subscription {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
-	sub := s.sub
+	h.closed = true
+	if h.conn == nil || s.sub != h.conn {
+		return nil
+	}
 	s.sub = nil
-	return sub
+	return h.conn
 }
 
 // cancelConnectionNoWait closes the connection from a handler of the connection (waiting for it would never end).
@@ -105,10 +110,14 @@ func (s *SubscriptionData) isRemoved() bool {
 	return s.removed
 }
 
-var errAlreadyConnected = errors.New("is already connected")
+var (
+	errAlreadyConnected = errors.New("is already connected")
+	errConnectionClosed = errors.New("connection was closed")
+)
 
-// attach stores the connection unless the subscription was removed or it has a connection.
-func (s *SubscriptionData) attach(sub Subscription) error {
+// attach stores the connection of the handler (h can be nil) unless the subscription was removed, it has a connection
+// or the connection was closed before it is attached.
+func (s *SubscriptionData) attach(sub Subscription, h *closeEventHandler) error {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
 	if s.removed {
@@ -116,6 +125,12 @@ func (s *SubscriptionData) attach(sub Subscription) error {
 	}
 	if s.sub != nil {
 		return errAlreadyConnected
+	}
+	if h != nil {
+		if h.closed {
+			return errConnectionClosed
+		}
+		h.conn = sub
 	}
 	s.sub = sub
 	return nil
@@ -443,7 +458,7 @@ func (s *SubscriptionData) Connect(ctx context.Context, emitEvent emitEventFunc,
 
 	sub, err := createSubscriptionFunc(ctx, emitEvent, &h)
 	if err == nil {
-		if errA := s.attach(sub); errA != nil {
+		if errA := s.attach(sub, &h); errA != nil {
 			// the subscription was removed or connected by another caller while the connection was created
 			cancelConnection(sub)
 			return errA
@@ -481,11 +496,17 @@ type closeEventHandler struct {
 	emitEvent emitEventFunc
 	deleteSub func(ctx context.Context, subID, href string) (store.Subscription, error)
 	data      *SubscriptionData
+
+	// conn is the attached connection of the handler, closed is set when the connection was closed (both guarded by
+	// the mutex of data)
+	conn   Subscription
+	closed bool
 }
 
 func (h *closeEventHandler) OnClose() {
 	log.Debugf("subscription %+v was closed", h.data.Data())
-	h.data.Store(nil)
+	// only the connection of the handler is dropped (e.g. a rejected second connection does not drop the attached one)
+	h.data.releaseConnection(h)
 }
 
 func (h *closeEventHandler) Error(err error) {
@@ -496,7 +517,7 @@ func (h *closeEventHandler) Error(err error) {
 	}
 	if strings.Contains(err.Error(), "transport is closing") {
 		// the connection is dead, Run connects the subscription again
-		cancelConnectionNoWait(h.data.clearConnection(), data.ID)
+		cancelConnectionNoWait(h.data.releaseConnection(h), data.ID)
 		return
 	}
 	// the handler runs in the goroutine of the connection: the connection is closed without waiting for it

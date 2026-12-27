@@ -28,7 +28,7 @@ func TestSubscriptionDataRemovedNotAttached(t *testing.T) {
 	c := &fakeConnection{}
 	require.Nil(t, s.markRemoved())
 	// a connection created after the removal is not attached
-	require.ErrorIs(t, s.attach(c), errSubscriptionRemoved)
+	require.ErrorIs(t, s.attach(c, nil), errSubscriptionRemoved)
 	require.Nil(t, s.Subscription())
 	err := s.Connect(context.Background(), nil, func(context.Context, string, string) (store.Subscription, error) {
 		return store.Subscription{}, nil
@@ -39,7 +39,7 @@ func TestSubscriptionDataRemovedNotAttached(t *testing.T) {
 func TestSubscriptionDataMarkRemovedReturnsConnection(t *testing.T) {
 	s := &SubscriptionData{}
 	c := &fakeConnection{}
-	require.NoError(t, s.attach(c))
+	require.NoError(t, s.attach(c, nil))
 	require.Equal(t, Subscription(c), s.markRemoved())
 	cancelConnection(c)
 	require.True(t, c.canceled)
@@ -48,7 +48,7 @@ func TestSubscriptionDataMarkRemovedReturnsConnection(t *testing.T) {
 func TestCloseEventHandlerErrorDoesNotWaitForItsConnection(t *testing.T) {
 	s := &SubscriptionData{}
 	c := &blockingConnection{}
-	require.NoError(t, s.attach(c))
+	require.NoError(t, s.attach(c, nil))
 	var deleted bool
 	h := closeEventHandler{
 		ctx:  context.Background(),
@@ -84,14 +84,13 @@ func (c *blockingConnection) Cancel() (func(), error) {
 
 func TestSubscriptionDataSecondConnectionNotAttached(t *testing.T) {
 	s := &SubscriptionData{}
-	require.NoError(t, s.attach(&fakeConnection{}))
-	require.ErrorIs(t, s.attach(&fakeConnection{}), errAlreadyConnected)
+	require.NoError(t, s.attach(&fakeConnection{}, nil))
+	require.ErrorIs(t, s.attach(&fakeConnection{}, nil), errAlreadyConnected)
 }
 
 func TestCloseEventHandlerTransportClosingKeepsSubscription(t *testing.T) {
 	s := &SubscriptionData{}
 	c := &blockingConnection{}
-	require.NoError(t, s.attach(c))
 	h := closeEventHandler{
 		ctx:  context.Background(),
 		data: s,
@@ -100,6 +99,7 @@ func TestCloseEventHandlerTransportClosingKeepsSubscription(t *testing.T) {
 			return store.Subscription{}, nil
 		},
 	}
+	require.NoError(t, s.attach(c, &h))
 	h.Error(errors.New("rpc error: code = Unavailable desc = transport is closing"))
 	// the subscription is not connected, so Run connects it again
 	require.Nil(t, s.Subscription())
@@ -112,7 +112,7 @@ func TestSubscriptionDataRestore(t *testing.T) {
 	s.markRemoved()
 	s.restore()
 	require.False(t, s.isRemoved())
-	require.NoError(t, s.attach(&fakeConnection{}))
+	require.NoError(t, s.attach(&fakeConnection{}, nil))
 }
 
 type popFailingStore struct {
@@ -131,7 +131,7 @@ func TestPullOutKeepsSubscriptionWhenDeletionFails(t *testing.T) {
 	raw, ok := m.subscriptions.Load("sub")
 	require.True(t, ok)
 	c := &fakeConnection{}
-	require.NoError(t, raw.(*SubscriptionData).attach(c))
+	require.NoError(t, raw.(*SubscriptionData).attach(c, nil))
 
 	_, err := m.PullOut(context.Background(), "sub", "")
 	require.Error(t, err)
@@ -148,4 +148,27 @@ func TestPullOutKeepsSubscriptionWhenDeletionFails(t *testing.T) {
 	_, ok = m.Load("sub")
 	require.False(t, ok)
 	require.True(t, c.canceled)
+}
+
+func TestCloseEventHandlerRejectedConnectionKeepsAttached(t *testing.T) {
+	s := &SubscriptionData{}
+	attached := &fakeConnection{}
+	hAttached := &closeEventHandler{data: s}
+	require.NoError(t, s.attach(attached, hAttached))
+	// a second connection is rejected, its close does not drop the attached connection
+	hRejected := &closeEventHandler{data: s}
+	require.ErrorIs(t, s.attach(&fakeConnection{}, hRejected), errAlreadyConnected)
+	hRejected.OnClose()
+	require.Equal(t, Subscription(attached), s.Subscription())
+	// the close of the attached connection drops it
+	hAttached.OnClose()
+	require.Nil(t, s.Subscription())
+}
+
+func TestCloseEventHandlerClosedBeforeAttach(t *testing.T) {
+	s := &SubscriptionData{}
+	h := &closeEventHandler{data: s}
+	h.OnClose()
+	require.ErrorIs(t, s.attach(&fakeConnection{}, h), errConnectionClosed)
+	require.Nil(t, s.Subscription())
 }

@@ -149,7 +149,10 @@ func (s *SubscriptionManager) PullOut(ctx context.Context, id, href string) (sto
 	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
 		// the subscription is still stored: it stays active, so the removal can be retried
 		subData.restore()
-		s.subscriptions.LoadOrStore(id, subData)
+		if _, loaded := s.subscriptions.LoadOrStore(id, subData); loaded && subscription != nil {
+			// another subscription with the ID was stored meanwhile
+			cancelConnection(subscription)
+		}
 		return store.Subscription{}, err
 	}
 	if subscription != nil {
