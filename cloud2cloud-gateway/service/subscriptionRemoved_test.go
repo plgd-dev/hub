@@ -118,10 +118,37 @@ func TestSubscriptionDataRestore(t *testing.T) {
 type popFailingStore struct {
 	store.Store
 	err error
+	// deleted is set if the record was deleted although the deletion returned an error
+	deleted bool
 }
 
 func (s *popFailingStore) PopSubscription(context.Context, string) (store.Subscription, error) {
 	return store.Subscription{}, s.err
+}
+
+type subscriptionIter struct {
+	subs []store.Subscription
+}
+
+func (it *subscriptionIter) Next(_ context.Context, sub *store.Subscription) bool {
+	if len(it.subs) == 0 {
+		return false
+	}
+	*sub = it.subs[0]
+	it.subs = it.subs[1:]
+	return true
+}
+
+func (it *subscriptionIter) Err() error {
+	return nil
+}
+
+func (s *popFailingStore) LoadSubscriptions(ctx context.Context, query store.SubscriptionQuery, h store.SubscriptionHandler) error {
+	it := &subscriptionIter{}
+	if !s.deleted {
+		it.subs = append(it.subs, store.Subscription{ID: query.SubscriptionID})
+	}
+	return h.Handle(ctx, it)
 }
 
 func TestPullOutKeepsSubscriptionWhenDeletionFails(t *testing.T) {
@@ -148,6 +175,44 @@ func TestPullOutKeepsSubscriptionWhenDeletionFails(t *testing.T) {
 	_, ok = m.Load("sub")
 	require.False(t, ok)
 	require.True(t, c.canceled)
+}
+
+func TestPullOutRecordDeletedDespiteError(t *testing.T) {
+	// the record was deleted, but the result cannot be decoded
+	st := &popFailingStore{err: errors.New("cannot decode"), deleted: true}
+	m := NewSubscriptionManager(context.Background(), st, nil, time.Second, nil, "")
+	m.storeToSubs(store.Subscription{ID: "sub"})
+	raw, ok := m.subscriptions.Load("sub")
+	require.True(t, ok)
+	c := &fakeConnection{}
+	require.NoError(t, raw.(*SubscriptionData).attach(c, nil))
+
+	_, err := m.PullOut(context.Background(), "sub", "")
+	require.Error(t, err)
+	// the subscription without a record is removed and its connection is closed
+	_, ok = m.Load("sub")
+	require.False(t, ok)
+	require.True(t, c.canceled)
+	require.True(t, raw.(*SubscriptionData).isRemoved())
+}
+
+func TestCloseEventHandlerTerminalErrorBeforeAttach(t *testing.T) {
+	s := &SubscriptionData{}
+	h := &closeEventHandler{
+		ctx:  context.Background(),
+		data: s,
+		deleteSub: func(context.Context, string, string) (store.Subscription, error) {
+			// the deletion fails: the removal is reverted
+			s.restore()
+			return store.Subscription{}, errors.New("store unavailable")
+		},
+	}
+	// the connection ends before it is attached
+	h.Error(errors.New("subscription canceled"))
+	require.False(t, s.isRemoved())
+	// the terminated connection is not attached, Run connects the subscription again
+	require.ErrorIs(t, s.attach(&fakeConnection{}, h), errConnectionClosed)
+	require.Nil(t, s.Subscription())
 }
 
 func TestCloseEventHandlerRejectedConnectionKeepsAttached(t *testing.T) {
@@ -194,6 +259,11 @@ type popTimeoutStore struct {
 	store.Store
 	m  *SubscriptionManager
 	id string
+}
+
+func (s *popTimeoutStore) LoadSubscriptions(context.Context, store.SubscriptionQuery, store.SubscriptionHandler) error {
+	// the record cannot be checked
+	return errors.New("timeout")
 }
 
 func (s *popTimeoutStore) PopSubscription(context.Context, string) (store.Subscription, error) {

@@ -146,11 +146,11 @@ func (s *SubscriptionManager) PullOut(ctx context.Context, id, href string) (sto
 	// a connection created after this point (e.g. by a retry in Run) is closed by Connect
 	subscription := subData.markRemoved()
 	sub, err := s.store.PopSubscription(ctx, id)
-	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) {
+	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) && s.subscriptionMayBeStored(ctx, id) {
 		// the subscription is still stored: it stays active, so the removal can be retried
 		if _, loaded := s.subscriptions.LoadOrStore(id, subData); loaded {
 			// another subscription with the ID was stored meanwhile: this one stays removed
-			if conn := subData.detachRemoved(); conn != nil {
+			if conn := subData.detachRemoved(nil); conn != nil {
 				cancelConnection(conn)
 			}
 			return store.Subscription{}, err
@@ -165,6 +165,28 @@ func (s *SubscriptionManager) PullOut(ctx context.Context, id, href string) (sto
 		return store.Subscription{}, err
 	}
 	return sub, nil
+}
+
+type subscriptionExistsHandler struct {
+	exists bool
+}
+
+func (h *subscriptionExistsHandler) Handle(ctx context.Context, iter store.SubscriptionIter) error {
+	var sub store.Subscription
+	h.exists = iter.Next(ctx, &sub)
+	return iter.Err()
+}
+
+// subscriptionMayBeStored checks if the record of the subscription still exists after a failed deletion (e.g. the
+// record was deleted, but the result was not decoded or the response was lost). It returns true if it cannot be
+// determined.
+func (s *SubscriptionManager) subscriptionMayBeStored(ctx context.Context, id string) bool {
+	var h subscriptionExistsHandler
+	if err := s.store.LoadSubscriptions(ctx, store.SubscriptionQuery{SubscriptionID: id}, &h); err != nil {
+		log.Debugf("cannot check the record of subscription %v: %v", id, err)
+		return true
+	}
+	return h.exists
 }
 
 func (s *SubscriptionManager) DumpNotConnectedSubscriptionDatas() map[string]*SubscriptionData {
