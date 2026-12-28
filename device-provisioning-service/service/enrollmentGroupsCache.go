@@ -14,6 +14,7 @@ import (
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/store"
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/store/mongodb"
 	"github.com/plgd-dev/hub/v2/pkg/log"
+	"google.golang.org/protobuf/proto"
 )
 
 type EnrollmentGroup struct {
@@ -308,7 +309,12 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 		}
 		queried = append(queried, issuerNames...)
 		for _, g := range loaded {
-			if slices.ContainsFunc(groups, func(l *EnrollmentGroup) bool { return l.GetId() == g.GetId() }) {
+			if i := slices.IndexFunc(groups, func(l *EnrollmentGroup) bool { return l.GetId() == g.GetId() }); i >= 0 {
+				if !proto.Equal(groups[i].EnrollmentGroup, g.EnrollmentGroup) {
+					// the group was changed between the loads: the selection is not based on two versions of it
+					log.Warnf("the device cannot be provisioned: enrollment group %v was changed during the selection", g.GetId())
+					return nil, false, errEnrollmentGroupNotUsable
+				}
 				continue
 			}
 			groups = append(groups, g)
