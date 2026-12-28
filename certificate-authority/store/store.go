@@ -60,6 +60,8 @@ type Store interface {
 	// taken from every form of the common name that consumers read as a UUID. It returns the number of updated records.
 	// An error is returned if a record could not be processed (the records that could be processed are updated).
 	BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName func(commonName string) (string, bool)) (int64, error)
+	// LoadUUIDCommonNameRecords calls p for every active signing record whose common name contains "uuid:" in any case.
+	LoadUUIDCommonNameRecords(ctx context.Context, p Process[SigningRecord]) error
 	// LoadOwners calls p for every distinct owner of the stored signing records.
 	LoadOwners(ctx context.Context, p func(owner string) error) error
 

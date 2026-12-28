@@ -121,6 +121,9 @@ func TestDeviceIDFromCommonName(t *testing.T) {
 		{name: "hyphens anywhere", commonName: "xuuid:9d01-7fad29614fcc94a91e1291a88ffd---", want: id, wantOK: true},
 		{name: "upper case prefix after a text", commonName: "x UUID:" + id},
 		{name: "too short", commonName: "x uuid:" + id[:35]},
+		// iotivity-lite reads a UUID with missing digits as a UUID with zero bytes at the end
+		{name: "missing digits", commonName: "x uuid:9d017fad-2961-4fcc-94a9-1e1291a8----", want: "9d017fad-2961-4fcc-94a9-1e1291a80000", wantOK: true},
+		{name: "hyphens only", commonName: "x uuid:" + strings.Repeat("-", 36)},
 		{name: "too many digits", commonName: "x uuid:9d017fad29614fcc94a91e1291a88ffd0000"},
 		{name: "not a uuid", commonName: "uuid:not-a-uuid"},
 		{name: "empty", commonName: ""},
@@ -131,6 +134,28 @@ func TestDeviceIDFromCommonName(t *testing.T) {
 			got, ok := DeviceIDFromCommonName(tt.commonName)
 			require.Equal(t, tt.wantOK, ok)
 			require.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestSignLegacyRecordReadDifferently(t *testing.T) {
+	for name, fn := range testSignFuncs {
+		t.Run(name, func(t *testing.T) {
+			s := newMemStore()
+			deviceID := uuid.NewString()
+			commonName := "uuid:{" + deviceID + "}"
+			// plgd-dev/device reads the device ID, iotivity-lite reads another UUID from the common name
+			iotivityID, ok := iotivityCommonNameUUID(commonName)
+			require.True(t, ok)
+			require.NotEqual(t, deviceID, iotivityID.String())
+			owner1 := uuid.NewString()
+			storeLegacyRecord(s, "legacy", owner1, commonName)
+			s.records["legacy"].DeviceId = deviceID
+			o := &ownershipTest{t: t, s: s, ca: newTestCertificateAuthorityServer(t, s, uuid.NewString()), fn: fn, keys: make(map[string]*ecdsa.PrivateKey)}
+			// both UUIDs belong to the owner of the record
+			require.Error(t, o.sign("owner-2", "uuid:"+deviceID))
+			require.Error(t, o.sign("owner-2", "uuid:"+iotivityID.String()))
+			require.NoError(t, o.sign(owner1, "uuid:"+iotivityID.String()))
 		})
 	}
 }

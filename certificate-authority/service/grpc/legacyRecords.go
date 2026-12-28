@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/plgd-dev/hub/v2/certificate-authority/store"
 )
 
 // errOwnershipNotVerified is returned while the signing records stored before the ownership check are not migrated:
@@ -23,14 +24,31 @@ var (
 // legacyRecords is the state of the migration of the signing records stored before the ownership check. The
 // ownership check needs the device ID of every active device record and the stored spellings of the owner UUIDs (an
 // owner stored in another form than the canonical UUID can no longer sign certificates, so the spellings do not
-// change after the migration).
+// change after the migration, as long as no instance of a version before the ownership check stores records).
 type legacyRecords struct {
 	migrated atomic.Bool
 	// ownerSpellings maps the canonical owner UUID to the stored non-canonical spellings of the owner
 	ownerSpellings atomic.Pointer[map[string][]string]
+	// otherReadings maps a device ID that a consumer reads from the common name of an active record to the record, if
+	// the record stores another device ID (a common name stored before the common names were required to be canonical
+	// can be read differently by plgd-dev/device and iotivity-lite)
+	otherReadings atomic.Pointer[map[string][]otherReading]
 
 	cancel context.CancelFunc
 	wg     sync.WaitGroup
+}
+
+type otherReading struct {
+	owner      string
+	validUntil int64
+}
+
+func (l *legacyRecords) otherReadingsOf(deviceID string) []otherReading {
+	m := l.otherReadings.Load()
+	if m == nil {
+		return nil
+	}
+	return (*m)[deviceID]
 }
 
 // ownerSpellingsOf returns the stored non-canonical spellings of the owner UUID.
@@ -66,6 +84,19 @@ func (s *CertificateAuthorityServer) migrateLegacyRecords(ctx context.Context) e
 	if err != nil {
 		return err
 	}
+	readings := make(map[string][]otherReading)
+	err = s.store.LoadUUIDCommonNameRecords(ctx, func(sr *store.SigningRecord) error {
+		for _, id := range deviceIDReadings(sr.GetCommonName()) {
+			if id != sr.GetDeviceId() {
+				readings[id] = append(readings[id], otherReading{owner: sr.GetOwner(), validUntil: sr.GetCredential().GetValidUntilDate()})
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	s.legacyRecords.otherReadings.Store(&readings)
 	s.legacyRecords.ownerSpellings.Store(&spellings)
 	s.legacyRecords.migrated.Store(true)
 	return nil

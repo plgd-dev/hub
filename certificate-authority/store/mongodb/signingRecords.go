@@ -238,6 +238,18 @@ func (s *Store) BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName fu
 	return count, errors.Join(errs...)
 }
 
+func (s *Store) LoadUUIDCommonNameRecords(ctx context.Context, p store.Process[store.SigningRecord]) error {
+	cur, err := s.Collection(signingRecordsCol).Find(ctx, bson.M{
+		store.CommonNameKey: bson.M{"$regex": "uuid:", "$options": "i"},
+		store.CredentialKey + "." + store.ValidUntilDateKey: bson.M{"$gt": time.Now().UnixNano()},
+	})
+	if err != nil {
+		return err
+	}
+	_, err = processCursor(ctx, cur, p)
+	return err
+}
+
 func (s *Store) LoadOwners(ctx context.Context, p func(owner string) error) error {
 	owners, err := s.Collection(signingRecordsCol).Distinct(ctx, store.OwnerKey, bson.M{})
 	if err != nil {

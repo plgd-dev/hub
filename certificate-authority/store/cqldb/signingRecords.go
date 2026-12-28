@@ -509,6 +509,28 @@ func (s *Store) BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName fu
 	return count, errors.Join(errs...)
 }
 
+func (s *Store) LoadUUIDCommonNameRecords(ctx context.Context, p store.Process[store.SigningRecord]) error {
+	// the common name is not indexed: all records are read
+	iter := s.Session().Query(cqldb.SelectCommand + " " + dataKey + " " + cqldb.FromClause + " " + s.Table()).WithContext(ctx).Iter()
+	now := time.Now().UnixNano()
+	var data []byte
+	for iter.Scan(&data) {
+		var sr store.SigningRecord
+		if err := utils.Unmarshal(data, &sr); err != nil {
+			_ = iter.Close()
+			return fmt.Errorf("cannot decode signing record: %w", err)
+		}
+		if sr.GetCredential().GetValidUntilDate() <= now || !strings.Contains(strings.ToLower(sr.GetCommonName()), "uuid:") {
+			continue
+		}
+		if err := p(&sr); err != nil {
+			_ = iter.Close()
+			return err
+		}
+	}
+	return iter.Close()
+}
+
 func (s *Store) LoadOwners(ctx context.Context, p func(owner string) error) error {
 	// the owner is not a partition key: all records are read
 	iter := s.Session().Query(cqldb.SelectCommand + " " + ownerKey + " " + cqldb.FromClause + " " + s.Table()).WithContext(ctx).Iter()

@@ -68,6 +68,24 @@ func (s *memStore) LoadOwners(_ context.Context, p func(string) error) error {
 	return nil
 }
 
+func (s *memStore) LoadUUIDCommonNameRecords(_ context.Context, p store.Process[store.SigningRecord]) error {
+	s.mutex.Lock()
+	records := make([]*store.SigningRecord, 0, len(s.records))
+	now := time.Now().UnixNano()
+	for _, r := range s.records {
+		if r.GetCredential().GetValidUntilDate() > now && strings.Contains(strings.ToLower(r.GetCommonName()), "uuid:") {
+			records = append(records, r)
+		}
+	}
+	s.mutex.Unlock()
+	for _, r := range records {
+		if err := p(r); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *memStore) SupportsRevocationList() bool {
 	return false
 }

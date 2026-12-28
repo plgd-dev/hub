@@ -75,7 +75,8 @@ func iotivityHexValue(ch byte) byte {
 
 // iotivityCommonNameUUID returns the UUID that iotivity-lite reads from a common name: the 36 characters after the first
 // "uuid:" in the common name are decoded by oc_str_to_uuid ('-' is skipped, the other characters are taken as hex
-// digits, so a malformed UUID can be read too).
+// digits, so a malformed UUID can be read too, and the missing bytes of a short UUID are zero). A UUID with too many
+// digits is not decoded by iotivity-lite and the nil UUID is not a device.
 func iotivityCommonNameUUID(commonName string) (uuid.UUID, bool) {
 	str, ok := iotivityCommonNameUUIDString(commonName)
 	if !ok {
@@ -102,10 +103,23 @@ func iotivityCommonNameUUID(commonName string) (uuid.UUID, bool) {
 		}
 		k++
 	}
-	if j != len(id) {
+	if id == uuid.Nil {
 		return uuid.Nil, false
 	}
 	return id, true
+}
+
+// deviceIDReadings returns the device IDs that consumers read from a common name (plgd-dev/device and iotivity-lite
+// can read different UUIDs from the same common name).
+func deviceIDReadings(commonName string) []string {
+	var ids []string
+	if id, ok := commonNameUUID(commonName); ok {
+		ids = append(ids, id.String())
+	}
+	if id, ok := iotivityCommonNameUUID(commonName); ok && !slices.Contains(ids, id.String()) {
+		ids = append(ids, id.String())
+	}
+	return ids
 }
 
 // DeviceIDFromCommonName returns the device ID (the canonical UUID) of a common name that consumers read as a UUID:
@@ -260,8 +274,14 @@ func (s *CertificateAuthorityServer) checkCommonNameOwnership(ctx context.Contex
 			return err
 		}
 	}
-	// the UUID is used by an active signing record of another owner
+	// the UUID is read from the common name of an active legacy record of another owner which stores another device ID
 	now := time.Now().UnixNano()
+	for _, r := range s.legacyRecords.otherReadingsOf(deviceID) {
+		if r.owner != owner && r.validUntil > now {
+			return errBelongsToAnotherOwner
+		}
+	}
+	// the UUID is used by an active signing record of another owner
 	return s.store.LoadSigningRecords(ctx, "", &store.SigningRecordsQuery{
 		DeviceIdFilter: []string{deviceID},
 	}, func(sr *store.SigningRecord) error {
