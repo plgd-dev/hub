@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"math/big"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -90,14 +91,16 @@ func TestGetEnrollmentGroupPresentedCandidateNotLoaded(t *testing.T) {
 
 	allowed := test.NewEnrollmentGroup(t, uuid.NewString(), test.DPSOwner)
 	require.NoError(t, store.CreateEnrollmentGroup(ctx, allowed.GetOwner(), allowed))
-	altRoots, err := security.LoadX509(os.Getenv("TEST_DPS_ROOT_CA_CERT_ALT"))
-	require.NoError(t, err)
-	require.NotEmpty(t, altRoots)
-	// a group of another owner with a lead certificate name of a presented certificate (e.g. a cross-signed
-	// intermediate certificate), its attestation certificate chain is a file that is not allowed, so it verified no chain
+	// a group of another owner with a lead certificate name of a presented certificate which is not in the verified
+	// chains (e.g. the issuer of a cross-signed intermediate certificate), its attestation certificate chain is a file
+	// that is not allowed, so it verified no chain
+	presentedIssuer := newTestCA(t, "presented-"+uuid.NewString(), nil)
+	presentedIssuerName := presentedIssuer.cert.Subject.CommonName
+	chainFile := filepath.Join(t.TempDir(), "presented.pem")
+	require.NoError(t, os.WriteFile(chainFile, presentedIssuer.pem, 0o600))
 	notAllowed := test.NewEnrollmentGroup(t, uuid.NewString(), "anotherOwner")
-	notAllowed.GetAttestationMechanism().GetX509().CertificateChain = os.Getenv("TEST_DPS_ROOT_CA_CERT_ALT")
-	notAllowed.GetAttestationMechanism().GetX509().LeadCertificateName = altRoots[0].Subject.CommonName
+	notAllowed.GetAttestationMechanism().GetX509().CertificateChain = chainFile
+	notAllowed.GetAttestationMechanism().GetX509().LeadCertificateName = presentedIssuerName
 	require.NoError(t, store.CreateEnrollmentGroup(ctx, notAllowed.GetOwner(), notAllowed))
 
 	device := newDeviceCert(t)
@@ -117,7 +120,7 @@ func TestGetEnrollmentGroupPresentedCandidateNotLoaded(t *testing.T) {
 	require.Equal(t, allowed.GetId(), g.GetId())
 
 	// the group is a candidate of a presented certificate
-	peer.IssuerNames = append(peer.IssuerNames, altRoots[0].Subject.CommonName)
+	peer.IssuerNames = append(peer.IssuerNames, presentedIssuerName)
 	_, ok, err = egCache.GetEnrollmentGroup(ctx, peer)
 	require.Error(t, err)
 	require.False(t, ok)
