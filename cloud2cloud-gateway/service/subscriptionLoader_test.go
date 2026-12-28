@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"testing"
 	"time"
 
@@ -25,7 +24,7 @@ func TestSubscriptionLoaderSkipsInvalidRecords(t *testing.T) {
 	l := subscriptionLoader{s: m}
 	// the form of the errors reported by the mongodb iterator
 	decodeErr := errors.New("cannot decode")
-	invalid := errors.Join(fmt.Errorf("%w %v: %v", store.ErrInvalidRecord, "a", decodeErr), fmt.Errorf("%w %v: %v", store.ErrInvalidRecord, "b", decodeErr))
+	invalid := errors.Join(&store.InvalidRecordError{ID: "a", Err: decodeErr}, &store.InvalidRecordError{ID: "b", Err: decodeErr})
 	it := &errSubscriptionIter{subscriptionIter: subscriptionIter{subs: []store.Subscription{{ID: "sub"}}}, err: errors.Join(nil, invalid)}
 	// records that cannot be decoded do not stop the loading of the other subscriptions
 	require.NoError(t, l.Handle(context.Background(), it))
