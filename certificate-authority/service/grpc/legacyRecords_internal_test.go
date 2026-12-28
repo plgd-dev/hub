@@ -32,7 +32,9 @@ func (s *failingBackfillStore) BackfillDeviceIDs(ctx context.Context, deviceIDFr
 	return s.memStore.BackfillDeviceIDs(ctx, deviceIDFromCommonName)
 }
 
-func storeLegacyRecord(s *memStore, id, owner, commonName string) {
+// storeLegacyRecord stores an active record "legacy" as it was stored before the ownership check.
+func storeLegacyRecord(s *memStore, owner, commonName string) {
+	const id = "legacy"
 	s.records[id] = &store.SigningRecord{
 		Id:         id,
 		Owner:      owner,
@@ -56,7 +58,7 @@ func TestSignBeforeLegacyRecordsMigrated(t *testing.T) {
 			deviceID := uuid.NewString()
 			owner1 := uuid.NewString()
 			// an active record of another owner whose device ID is set by the migration
-			storeLegacyRecord(s.memStore, "legacy", owner1, "x uuid:"+deviceID)
+			storeLegacyRecord(s.memStore, owner1, "x uuid:"+deviceID)
 			ca := newTestCertificateAuthorityServer(t, newMemStore(), uuid.NewString())
 			ca.store = s
 			ca.legacyRecords.migrated.Store(false)
@@ -91,7 +93,7 @@ func TestSignLegacyOwnerInMixedCase(t *testing.T) {
 			victim := uuid.NewString()
 			mixed := strings.ToUpper(victim[:8]) + victim[8:]
 			// a record of an owner stored in mixed case with a common name which is not a device
-			storeLegacyRecord(s, "legacy", mixed, victim)
+			storeLegacyRecord(s, mixed, victim)
 			o := &ownershipTest{t: t, s: s, ca: newTestCertificateAuthorityServer(t, s, uuid.NewString()), fn: fn, keys: make(map[string]*ecdsa.PrivateKey)}
 			require.Empty(t, s.records["legacy"].GetDeviceId())
 			// the owner UUID of the owner stored in mixed case is not signed for another owner
@@ -124,6 +126,7 @@ func TestDeviceIDFromCommonName(t *testing.T) {
 		// iotivity-lite reads a UUID with missing digits as a UUID with zero bytes at the end
 		{name: "missing digits", commonName: "x uuid:9d017fad-2961-4fcc-94a9-1e1291a8----", want: "9d017fad-2961-4fcc-94a9-1e1291a80000", wantOK: true},
 		{name: "hyphens only", commonName: "x uuid:" + strings.Repeat("-", 36)},
+		{name: "wildcard", commonName: "x uuid:*\x00" + strings.Repeat("-", 34), want: "2a000000-0000-0000-0000-000000000000", wantOK: true},
 		{name: "too many digits", commonName: "x uuid:9d017fad29614fcc94a91e1291a88ffd0000"},
 		{name: "not a uuid", commonName: "uuid:not-a-uuid"},
 		{name: "empty", commonName: ""},
@@ -149,13 +152,30 @@ func TestSignLegacyRecordReadDifferently(t *testing.T) {
 			require.True(t, ok)
 			require.NotEqual(t, deviceID, iotivityID.String())
 			owner1 := uuid.NewString()
-			storeLegacyRecord(s, "legacy", owner1, commonName)
+			storeLegacyRecord(s, owner1, commonName)
 			s.records["legacy"].DeviceId = deviceID
 			o := &ownershipTest{t: t, s: s, ca: newTestCertificateAuthorityServer(t, s, uuid.NewString()), fn: fn, keys: make(map[string]*ecdsa.PrivateKey)}
 			// both UUIDs belong to the owner of the record
 			require.Error(t, o.sign("owner-2", "uuid:"+deviceID))
 			require.Error(t, o.sign("owner-2", "uuid:"+iotivityID.String()))
 			require.NoError(t, o.sign(owner1, "uuid:"+iotivityID.String()))
+		})
+	}
+}
+
+func TestSignLegacyRecordReadByIotivityOnly(t *testing.T) {
+	for name, fn := range testSignFuncs {
+		t.Run(name, func(t *testing.T) {
+			s := newMemStore()
+			owner1 := uuid.NewString()
+			// only iotivity-lite reads a UUID (with zero bytes at the end) from the common name
+			storeLegacyRecord(s, owner1, "x uuid:9d017fad-2961-4fcc-94a9-1e1291a8----")
+			o := &ownershipTest{t: t, s: s, ca: newTestCertificateAuthorityServer(t, s, uuid.NewString()), fn: fn, keys: make(map[string]*ecdsa.PrivateKey)}
+			const deviceID = "9d017fad-2961-4fcc-94a9-1e1291a80000"
+			// the migration sets the device ID read by iotivity-lite
+			require.Equal(t, deviceID, s.records["legacy"].GetDeviceId())
+			require.Error(t, o.sign("owner-2", "uuid:"+deviceID))
+			require.NoError(t, o.sign(owner1, "uuid:"+deviceID))
 		})
 	}
 }

@@ -83,6 +83,11 @@ func iotivityCommonNameUUID(commonName string) (uuid.UUID, bool) {
 		return uuid.Nil, false
 	}
 	var id uuid.UUID
+	if str == "*" {
+		// the wildcard UUID of iotivity-lite
+		id[0] = '*'
+		return id, true
+	}
 	j := 0
 	k := 1
 	var c byte
