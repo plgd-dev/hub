@@ -72,6 +72,12 @@ func TestEvalJQConditionTimeBudget(t *testing.T) {
 	require.Error(t, err)
 	require.True(t, isUndecided(err))
 
+	// content which cannot be the input of the expression is not decided
+	budget = h.jq.GetEventTimeout()
+	_, err = h.evalJQCondition(context.Background(), `.value == null`, map[string]any{"value": struct{}{}}, &budget)
+	require.ErrorIs(t, err, jq.ErrInvalidInput)
+	require.True(t, isUndecided(err))
+
 	// an expression that fails is decided (it does not match)
 	budget = h.jq.GetEventTimeout()
 	_, err = h.evalJQCondition(context.Background(), `.value`, input, &budget)

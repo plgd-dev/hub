@@ -2,6 +2,7 @@ package jq
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/itchyny/gojq"
@@ -34,10 +35,14 @@ func compile(jq string) (*gojq.Code, error) {
 	return code, nil
 }
 
+// ErrInvalidInput is returned when the value cannot be converted to the input of a jq expression (e.g. a value of an
+// unsupported type or duplicate keys), so the condition can be neither matched nor rejected.
+var ErrInvalidInput = errors.New("invalid input")
+
 // EvalJQCondition evaluates the jq expression on the value and returns its first result, which must be a boolean.
 //
 // The evaluation is stopped when the context is done, so callers should set a deadline. The value is converted
-// to the types supported by gojq, a value that cannot be converted is null.
+// to the types supported by gojq; if the value cannot be converted, an error which is ErrInvalidInput is returned.
 func EvalJQCondition(ctx context.Context, jq string, v any) (result bool, err error) {
 	defer func() {
 		// gojq panics on values of unsupported types, the evaluation must not crash the service
@@ -55,7 +60,10 @@ func EvalJQCondition(ctx context.Context, jq string, v any) (result bool, err er
 	}
 	input, err := normalizeContext(ctx, v)
 	if err != nil {
-		return false, fmt.Errorf("invalid input of jq query(%v): %w", jq, err)
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return false, fmt.Errorf("cannot prepare input of jq query(%v): %w", jq, err)
+		}
+		return false, fmt.Errorf("%w of jq query(%v): %w", ErrInvalidInput, jq, err)
 	}
 	iter := code.RunWithContext(ctx, input)
 	val, ok := iter.Next()

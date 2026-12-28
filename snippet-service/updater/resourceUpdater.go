@@ -460,11 +460,12 @@ func decodeContent(content *commands.Content) (interface{}, error) {
 
 var errEventTimeLimitExceeded = errors.New("time limit for evaluation of jq expressions of the event exceeded")
 
-// isUndecided returns true if the evaluation of a jq expression was stopped by a time limit, so the condition is
-// neither matched nor rejected.
+// isUndecided returns true if the evaluation of a jq expression was stopped by a time limit or the content cannot be
+// used as its input, so the condition is neither matched nor rejected.
 func isUndecided(err error) bool {
 	// a canceled evaluation (e.g. at shutdown) is not decided either
-	return errors.Is(err, errEventTimeLimitExceeded) || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled)
+	return errors.Is(err, errEventTimeLimitExceeded) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, jq.ErrInvalidInput)
 }
 
 // evalJQCondition evaluates the jq expression with the configured timeout, limited by the remaining budget, and
@@ -500,8 +501,9 @@ func (h *ResourceUpdater) applyConfigurationsByConditions(ctx context.Context, r
 
 	// the total time of evaluation of jq expressions for the event is limited
 	budget := h.jq.GetEventTimeout()
-	// configurations with a condition that was not decided within the time limits; the matched conditions of such a
-	// configuration could miss the token that works, so the configuration is not applied for the event
+	// configurations with a condition that was not decided (e.g. within the time limits or for content which cannot be
+	// its input); the matched conditions of such a configuration could miss the token that works, so the configuration
+	// is not applied for the event
 	undecided := make(map[string]struct{})
 	eval := func(condition *pb.Condition) bool {
 		jqe := condition.GetJqExpressionFilter()
@@ -536,7 +538,7 @@ func (h *ResourceUpdater) applyConfigurationsByConditions(ctx context.Context, r
 	var errs []error
 	for _, c := range confsWithConditions {
 		if _, ok := undecided[c.configuration.GetId()]; ok {
-			h.logger.Warnf("configuration(id:%v) for device %s is not applied: a condition was not evaluated within the time limit", c.configuration.GetId(), deviceID)
+			h.logger.Warnf("configuration(id:%v) for device %s is not applied: a condition was not decided", c.configuration.GetId(), deviceID)
 			continue
 		}
 		if len(c.configuration.GetResources()) == 0 {

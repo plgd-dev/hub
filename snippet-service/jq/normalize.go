@@ -71,8 +71,9 @@ func (n *normalizer) normalize(ctx context.Context, v any) (any, error) {
 	case time.Time:
 		return v.UTC().Format(time.RFC3339Nano), nil
 	default:
-		// gojq cannot interpret the value
-		return nil, nil
+		// gojq cannot interpret the value; it is not replaced (e.g. by null), so a condition cannot match a value which
+		// it cannot see
+		return nil, fmt.Errorf("unsupported value type %T", v)
 	}
 }
 

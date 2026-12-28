@@ -72,8 +72,8 @@ func TestNormalize(t *testing.T) {
 		{name: "big.Int", in: *big.NewInt(5), want: 5},
 		{name: "big *big.Int", in: new(big.Int).Lsh(big.NewInt(1), 70), want: new(big.Int).Lsh(big.NewInt(1), 70)},
 		{name: "nil *big.Int", in: (*big.Int)(nil), want: nil},
-		{name: "unsupported", in: map[string]any{"a": []any{struct{}{}}, "b": 1}, want: map[string]any{"a": []any{nil}, "b": 1}},
-		{name: "unsupported slice type", in: []string{"a"}, want: nil},
+		{name: "unsupported", in: map[string]any{"a": []any{struct{}{}}, "b": 1}, wantErr: true},
+		{name: "unsupported slice type", in: []string{"a"}, wantErr: true},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {

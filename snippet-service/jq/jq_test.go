@@ -211,7 +211,7 @@ func TestEvalJQCondition(t *testing.T) {
 				ContentType: message.AppOcfCbor.String(),
 				Data:        decodeHex(t, "a1616ed86400"),
 			},
-			want: true,
+			wantErr: true,
 		},
 		{
 			name: "cbor unknown tag in another field",
@@ -220,7 +220,7 @@ func TestEvalJQCondition(t *testing.T) {
 				ContentType: message.AppOcfCbor.String(),
 				Data:        decodeHex(t, "a2616ed86400616101"),
 			},
-			want: true,
+			wantErr: true,
 		},
 		{
 			name: "cbor simple value",
@@ -229,7 +229,7 @@ func TestEvalJQCondition(t *testing.T) {
 				ContentType: message.AppOcfCbor.String(),
 				Data:        decodeHex(t, "a1616ef0"),
 			},
-			want: true,
+			wantErr: true,
 		},
 		{
 			name: "nested json object",
