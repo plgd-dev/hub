@@ -287,9 +287,53 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 	if len(issuerNames) == 0 {
 		return nil, false, nil
 	}
+	// the groups are loaded again and every loaded group verifies the presented certificates by its current trust
+	// configuration: a group changed after the verification of the connection (e.g. the acceptance of expired
+	// certificates was disabled) is not used with the earlier result, and a group added after it (e.g. a more specific
+	// group of the owner) is considered. Only the chains verified by the current groups are used (e.g. a group removed
+	// after the verification of the connection is not considered). The issuers of the chains verified by the current
+	// groups are candidates too, so their groups are loaded until no new issuer is found.
 	var groups []*EnrollmentGroup
-	// a candidate group that cannot be loaded cannot be compared with the chains: it could be more specific than the
-	// selected group or belong to another owner
+	var chains [][]*x509.Certificate
+	var verifiedGroupIDs []string
+	queried := make([]string, 0, len(issuerNames))
+	for round := 0; len(issuerNames) > 0; round++ {
+		if round == maxCandidateRounds {
+			log.Warnf("the device cannot be provisioned: the candidate enrollment groups of issuers %v are not loaded", issuerNames)
+			return nil, false, errEnrollmentGroupNotUsable
+		}
+		loaded, err := c.loadCandidateGroups(ctx, issuerNames)
+		if err != nil {
+			return nil, false, err
+		}
+		queried = append(queried, issuerNames...)
+		for _, g := range loaded {
+			if slices.ContainsFunc(groups, func(l *EnrollmentGroup) bool { return l.GetId() == g.GetId() }) {
+				continue
+			}
+			groups = append(groups, g)
+			verified, errV := verifyByEnrollmentGroup(peer.Certificates, g)
+			if errV != nil {
+				continue
+			}
+			verifiedGroupIDs = append(verifiedGroupIDs, g.GetId())
+			chains = appendChains(chains, verified)
+		}
+		issuerNames = slices.DeleteFunc(issuerNamesOfChains(chains), func(name string) bool {
+			return slices.Contains(queried, name)
+		})
+	}
+	return selectEnrollmentGroup(chains, peer.Certificates, groups, verifiedGroupIDs)
+}
+
+// maxCandidateRounds limits the loading of the candidate enrollment groups of the issuers found by the verification.
+const maxCandidateRounds = 8
+
+// loadCandidateGroups loads the enrollment groups of all owners whose lead certificate name is one of the issuer names.
+// A candidate group that cannot be loaded cannot be compared with the chains: it could be more specific than the
+// selected group or belong to another owner, so an error is returned.
+func (c *EnrollmentGroupsCache) loadCandidateGroups(ctx context.Context, issuerNames []string) ([]*EnrollmentGroup, error) {
+	var groups []*EnrollmentGroup
 	var loadErr error
 	err := c.store.LoadEnrollmentGroups(ctx, "", &pb.GetEnrollmentGroupsRequest{
 		AttestationMechanismX509CertificateNames: issuerNames,
@@ -313,29 +357,13 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 	})
 	if err != nil {
 		log.Warnf("cannot load the enrollment groups: %v", err)
-		return nil, false, errEnrollmentGroupNotUsable
+		return nil, errEnrollmentGroupNotUsable
 	}
 	if loadErr != nil {
 		log.Warnf("the device cannot be provisioned until the enrollment group can be loaded: %v", loadErr)
-		return nil, false, errEnrollmentGroupNotUsable
+		return nil, errEnrollmentGroupNotUsable
 	}
-	// the groups are loaded again and every loaded group verifies the presented certificates by its current trust
-	// configuration: a group changed after the verification of the connection (e.g. the acceptance of expired
-	// certificates was disabled) is not used with the earlier result, and a group added after it (e.g. a more specific
-	// group of the owner) is considered
-	// only the chains verified by the current groups are used (e.g. a group removed after the verification of the
-	// connection is not considered)
-	var chains [][]*x509.Certificate
-	verifiedGroupIDs := make([]string, 0, len(groups))
-	for _, g := range groups {
-		verified, err := verifyByEnrollmentGroup(peer.Certificates, g)
-		if err != nil {
-			continue
-		}
-		verifiedGroupIDs = append(verifiedGroupIDs, g.GetId())
-		chains = appendChains(chains, verified)
-	}
-	return selectEnrollmentGroup(chains, peer.Certificates, groups, verifiedGroupIDs)
+	return groups, nil
 }
 
 func (c *EnrollmentGroupsCache) CheckExpirations(t time.Time) {

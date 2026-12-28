@@ -7,6 +7,8 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/pem"
 	"math/big"
 	"os"
 	"slices"
@@ -204,4 +206,86 @@ func TestGetEnrollmentGroupAddedAfterVerification(t *testing.T) {
 	require.NoError(t, err)
 	require.True(t, ok)
 	require.Equal(t, addedGroup.GetId(), g.GetId())
+}
+
+type testCA struct {
+	cert *x509.Certificate
+	key  *ecdsa.PrivateKey
+	pem  []byte
+}
+
+func newTestCA(t *testing.T, commonName string, issuer *testCA) testCA {
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	tmpl := &x509.Certificate{
+		SerialNumber:          big.NewInt(time.Now().UnixNano()),
+		Subject:               pkix.Name{CommonName: commonName},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().Add(time.Hour),
+		IsCA:                  true,
+		BasicConstraintsValid: true,
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageDigitalSignature,
+	}
+	parent, parentKey := tmpl, key
+	if issuer != nil {
+		parent, parentKey = issuer.cert, issuer.key
+	}
+	raw, err := x509.CreateCertificate(rand.Reader, tmpl, parent, &key.PublicKey, parentKey)
+	require.NoError(t, err)
+	cert, err := x509.ParseCertificate(raw)
+	require.NoError(t, err)
+	return testCA{cert: cert, key: key, pem: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: raw})}
+}
+
+func TestGetEnrollmentGroupCandidateOfVerifiedIssuer(t *testing.T) {
+	store, tearDown := test.NewMongoStore(t)
+	defer tearDown()
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second*20)
+	defer cancel()
+
+	root := newTestCA(t, "root-"+uuid.NewString(), nil)
+	intermediate := newTestCA(t, "intermediate-"+uuid.NewString(), &root)
+	deviceKey, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	require.NoError(t, err)
+	raw, err := x509.CreateCertificate(rand.Reader, &x509.Certificate{
+		SerialNumber: big.NewInt(time.Now().UnixNano()),
+		Subject:      pkix.Name{CommonName: "uuid:" + uuid.NewString()},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(time.Hour),
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}, intermediate.cert, &deviceKey.PublicKey, intermediate.key)
+	require.NoError(t, err)
+	device, err := x509.ParseCertificate(raw)
+	require.NoError(t, err)
+	dataURI := func(data []byte) string {
+		return "data:;base64," + base64.StdEncoding.EncodeToString(data)
+	}
+
+	// the group verifies the device by its chain up to the root
+	byIntermediate := test.NewEnrollmentGroup(t, uuid.NewString(), test.DPSOwner)
+	byIntermediate.GetAttestationMechanism().GetX509().CertificateChain = dataURI(append(append([]byte{}, intermediate.pem...), root.pem...))
+	byIntermediate.GetAttestationMechanism().GetX509().LeadCertificateName = intermediate.cert.Subject.CommonName
+	require.NoError(t, store.CreateEnrollmentGroup(ctx, byIntermediate.GetOwner(), byIntermediate))
+
+	peer := &service.VerifiedPeer{
+		Chains:       [][]*x509.Certificate{{device}},
+		GroupIDs:     []string{byIntermediate.GetId()},
+		Certificates: []*x509.Certificate{device},
+		IssuerNames:  []string{device.Issuer.CommonName},
+	}
+	egCache := service.NewEnrollmentGroupsCache(ctx, time.Minute, store, service.FileReferenceAllowlist{}, log.Get())
+	defer egCache.Close()
+	g, ok, err := egCache.GetEnrollmentGroup(ctx, peer)
+	require.NoError(t, err)
+	require.True(t, ok)
+	require.Equal(t, byIntermediate.GetId(), g.GetId())
+
+	// a group of another owner for the root, which is found only by the verification: the conflict is detected
+	byRoot := test.NewEnrollmentGroup(t, uuid.NewString(), "anotherOwner")
+	byRoot.GetAttestationMechanism().GetX509().CertificateChain = dataURI(root.pem)
+	byRoot.GetAttestationMechanism().GetX509().LeadCertificateName = root.cert.Subject.CommonName
+	require.NoError(t, store.CreateEnrollmentGroup(ctx, byRoot.GetOwner(), byRoot))
+	_, ok, err = egCache.GetEnrollmentGroup(ctx, peer)
+	require.Error(t, err)
+	require.False(t, ok)
 }
