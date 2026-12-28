@@ -222,12 +222,30 @@ type ownershipStep struct {
 	owner      string
 	commonName string
 	wantErr    bool
+	// stored is a record stored before owners in another form than the canonical UUID were refused
+	stored bool
+}
+
+// store stores a signing record of the owner as it was stored before the checks.
+func (o *ownershipTest) store(owner, commonName string) {
+	require.NoError(o.t, o.s.UpdateSigningRecord(context.Background(), &store.SigningRecord{
+		Id:         uuid.NewString(),
+		Owner:      owner,
+		CommonName: commonName,
+		Credential: &pb.CredentialStatus{
+			ValidUntilDate: time.Now().Add(time.Hour).UnixNano(),
+		},
+	}))
 }
 
 // run signs the setup requests, expires the records of the device and checks
 // the results of the steps.
 func (o *ownershipTest) run(setup, steps []ownershipStep, expiredDeviceID string) {
 	for _, st := range setup {
+		if st.stored {
+			o.store(st.owner, st.commonName)
+			continue
+		}
 		require.NoError(o.t, o.sign(st.owner, st.commonName))
 	}
 	o.expireDevice(expiredDeviceID)
@@ -322,12 +340,19 @@ func TestSignCommonNameOwnership(t *testing.T) {
 		{
 			name: "owner UUID of another owner stored in upper case",
 			setup: []step{
-				{owner: upperOwner, commonName: ""},
+				{owner: upperOwner, commonName: "uuid:" + upperOwner, stored: true},
 			},
 			steps: []step{
 				{owner: attacker, commonName: "uuid:" + upperOwnerUUID, wantErr: true},
-				// the owner UUID of the caller in another representation
-				{owner: upperOwner, commonName: "uuid:" + upperOwnerUUID},
+			},
+		},
+		{
+			name: "owner UUID in another form than the canonical one",
+			steps: []step{
+				{owner: upperOwner, commonName: "uuid:" + upperOwnerUUID, wantErr: true},
+				{owner: upperOwner, commonName: "", wantErr: true},
+				{owner: "{" + upperOwnerUUID + "}", commonName: "", wantErr: true},
+				{owner: upperOwnerUUID, commonName: ""},
 			},
 		},
 		{
