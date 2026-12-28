@@ -312,7 +312,8 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 		return iter.Err()
 	})
 	if err != nil {
-		return nil, false, err
+		log.Warnf("cannot load the enrollment groups: %v", err)
+		return nil, false, errEnrollmentGroupNotUsable
 	}
 	if loadErr != nil {
 		log.Warnf("the device cannot be provisioned until the enrollment group can be loaded: %v", loadErr)
