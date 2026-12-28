@@ -275,7 +275,7 @@ func (i *subscriptionIterator) Next(ctx context.Context, s *store.Subscription) 
 		var sub DBSub
 		if err := i.iter.Decode(&sub); err != nil {
 			// a record that cannot be decoded does not stop the iteration, Err reports it
-			i.err = errors.Join(i.err, fmt.Errorf("%w %v: %w", store.ErrInvalidRecord, i.iter.Current.Lookup(pkgMongo.IDKey), err))
+			i.err = errors.Join(i.err, fmt.Errorf("%w %v: %v", store.ErrInvalidRecord, i.iter.Current.Lookup(pkgMongo.IDKey), err))
 			continue
 		}
 		*s = convertToSubscription(sub)
