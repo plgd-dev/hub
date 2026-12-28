@@ -289,6 +289,6 @@ func TestGetEnrollmentGroupCandidateOfVerifiedIssuer(t *testing.T) {
 	byRoot.GetAttestationMechanism().GetX509().LeadCertificateName = root.cert.Subject.CommonName
 	require.NoError(t, store.CreateEnrollmentGroup(ctx, byRoot.GetOwner(), byRoot))
 	_, ok, err = egCache.GetEnrollmentGroup(ctx, peer)
-	require.Error(t, err)
+	require.ErrorContains(t, err, "several owners")
 	require.False(t, ok)
 }
