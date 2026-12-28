@@ -77,11 +77,20 @@ func (s *SubscriptionData) detachRemoved(h *closeEventHandler) Subscription {
 	return sub
 }
 
-// restore reverts markRemoved (the removal failed).
-func (s *SubscriptionData) restore() {
+// restore reverts markRemoved (the removal failed) if store makes the subscription available again. Both run under the
+// lock, so a handler of the connection which removes the subscription meanwhile waits until the subscription is
+// available and then removes it. If store fails (another subscription with the ID was stored), the subscription stays
+// removed and its detached connection is returned.
+func (s *SubscriptionData) restore(store func() bool) Subscription {
 	s.mutex.Lock()
 	defer s.mutex.Unlock()
+	if !store() {
+		sub := s.sub
+		s.sub = nil
+		return sub
+	}
 	s.removed = false
+	return nil
 }
 
 // releaseConnection marks the connection of the handler closed and drops it, if it is attached, without marking the

@@ -110,9 +110,44 @@ func TestCloseEventHandlerTransportClosingKeepsSubscription(t *testing.T) {
 func TestSubscriptionDataRestore(t *testing.T) {
 	s := &SubscriptionData{}
 	s.markRemoved()
-	s.restore()
+	require.Nil(t, s.restore(func() bool { return true }))
 	require.False(t, s.isRemoved())
 	require.NoError(t, s.attach(&fakeConnection{}, nil))
+}
+
+func TestSubscriptionDataRestoreNotStored(t *testing.T) {
+	s := &SubscriptionData{}
+	c := &fakeConnection{}
+	require.NoError(t, s.attach(c, nil))
+	s.markRemoved()
+	// another subscription with the ID was stored: the subscription stays removed and its connection is detached
+	require.Same(t, c, s.restore(func() bool { return false }))
+	require.True(t, s.isRemoved())
+	require.Nil(t, s.Subscription())
+}
+
+func TestSubscriptionDataRestoreWaitsForStore(t *testing.T) {
+	s := &SubscriptionData{}
+	s.markRemoved()
+	removedDuringStore := make(chan bool, 1)
+	s.restore(func() bool {
+		// a handler of the connection which removes the subscription meanwhile waits for the restore
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			s.detachRemoved(nil)
+		}()
+		select {
+		case <-done:
+			removedDuringStore <- true
+		case <-time.After(100 * time.Millisecond):
+			removedDuringStore <- false
+		}
+		return true
+	})
+	require.False(t, <-removedDuringStore)
+	// the removal by the handler is applied after the subscription is available again
+	require.Eventually(t, s.isRemoved, time.Second, 10*time.Millisecond)
 }
 
 type popFailingStore struct {
@@ -226,7 +261,7 @@ func TestCloseEventHandlerTerminalErrorBeforeAttach(t *testing.T) {
 		data: s,
 		deleteSub: func(context.Context, string, string) (store.Subscription, error) {
 			// the deletion fails: the removal is reverted
-			s.restore()
+			s.restore(func() bool { return true })
 			return store.Subscription{}, errors.New("store unavailable")
 		},
 	}

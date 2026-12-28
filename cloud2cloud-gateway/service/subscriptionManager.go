@@ -163,12 +163,13 @@ func (s *SubscriptionManager) PullOut(ctx context.Context, id, href string) (sto
 	if err != nil && !errors.Is(err, mongo.ErrNoDocuments) && s.subscriptionMayBeStored(ctx, id) {
 		// the subscription is still stored: it stays active, so the removal can be retried. The removal is reverted
 		// before the subscription is available again, so a removal by another request is not reverted.
-		subData.restore()
-		if _, loaded := s.subscriptions.LoadOrStore(id, subData); loaded {
+		conn := subData.restore(func() bool {
+			_, loaded := s.subscriptions.LoadOrStore(id, subData)
+			return !loaded
+		})
+		if conn != nil {
 			// another subscription with the ID was stored meanwhile: this one stays removed
-			if conn := subData.detachRemoved(nil); conn != nil {
-				cancelConnection(conn)
-			}
+			cancelConnection(conn)
 		}
 		return store.Subscription{}, err
 	}
@@ -209,14 +210,19 @@ func (s *SubscriptionManager) subscriptionMayBeStored(ctx context.Context, id st
 }
 
 func (s *SubscriptionManager) DumpNotConnectedSubscriptionDatas() map[string]*SubscriptionData {
-	out := make(map[string]*SubscriptionData)
+	all := make(map[string]*SubscriptionData)
 	s.subscriptions.Range(func(key, resourceI interface{}) bool {
-		subData := resourceI.(*SubscriptionData)
-		if subData.Subscription() == nil {
-			out[key.(string)] = resourceI.(*SubscriptionData)
-		}
+		all[key.(string)] = resourceI.(*SubscriptionData)
 		return true
 	})
+	// the lock of a subscription is not taken under the lock of the map: PullOut stores a subscription to the map under
+	// the lock of the subscription
+	out := make(map[string]*SubscriptionData)
+	for key, subData := range all {
+		if subData.Subscription() == nil {
+			out[key] = subData
+		}
+	}
 	return out
 }
 
