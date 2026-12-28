@@ -294,9 +294,7 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 	// group of the owner) is considered. Only the chains verified by the current groups are used (e.g. a group removed
 	// after the verification of the connection is not considered). The issuers of the chains verified by the current
 	// groups are candidates too, so their groups are loaded until no new issuer is found.
-	var groups []*EnrollmentGroup
-	var chains [][]*x509.Certificate
-	var verifiedGroupIDs []string
+	var cands candidateGroups
 	queried := make([]string, 0, len(issuerNames))
 	for round := 0; len(issuerNames) > 0; round++ {
 		if round == maxCandidateRounds {
@@ -308,28 +306,43 @@ func (c *EnrollmentGroupsCache) GetEnrollmentGroup(ctx context.Context, peer *Ve
 			return nil, false, err
 		}
 		queried = append(queried, issuerNames...)
-		for _, g := range loaded {
-			if i := slices.IndexFunc(groups, func(l *EnrollmentGroup) bool { return l.GetId() == g.GetId() }); i >= 0 {
-				if !proto.Equal(groups[i].EnrollmentGroup, g.EnrollmentGroup) {
-					// the group was changed between the loads: the selection is not based on two versions of it
-					log.Warnf("the device cannot be provisioned: enrollment group %v was changed during the selection", g.GetId())
-					return nil, false, errEnrollmentGroupNotUsable
-				}
-				continue
-			}
-			groups = append(groups, g)
-			verified, errV := verifyByEnrollmentGroup(peer.Certificates, g)
-			if errV != nil {
-				continue
-			}
-			verifiedGroupIDs = append(verifiedGroupIDs, g.GetId())
-			chains = appendChains(chains, verified)
+		if err = cands.add(peer.Certificates, loaded); err != nil {
+			return nil, false, err
 		}
-		issuerNames = slices.DeleteFunc(issuerNamesOfChains(chains), func(name string) bool {
+		issuerNames = slices.DeleteFunc(issuerNamesOfChains(cands.chains), func(name string) bool {
 			return slices.Contains(queried, name)
 		})
 	}
-	return selectEnrollmentGroup(chains, peer.Certificates, groups, verifiedGroupIDs)
+	return selectEnrollmentGroup(cands.chains, peer.Certificates, cands.groups, cands.verifiedGroupIDs)
+}
+
+// candidateGroups are the loaded candidate enrollment groups and the chains verified by them.
+type candidateGroups struct {
+	groups           []*EnrollmentGroup
+	chains           [][]*x509.Certificate
+	verifiedGroupIDs []string
+}
+
+// add verifies the certificates by the newly loaded groups. A group loaded again must be the same: the selection is
+// not based on two versions of it.
+func (c *candidateGroups) add(certificates []*x509.Certificate, loaded []*EnrollmentGroup) error {
+	for _, g := range loaded {
+		if i := slices.IndexFunc(c.groups, func(l *EnrollmentGroup) bool { return l.GetId() == g.GetId() }); i >= 0 {
+			if !proto.Equal(c.groups[i].EnrollmentGroup, g.EnrollmentGroup) {
+				log.Warnf("the device cannot be provisioned: enrollment group %v was changed during the selection", g.GetId())
+				return errEnrollmentGroupNotUsable
+			}
+			continue
+		}
+		c.groups = append(c.groups, g)
+		verified, err := verifyByEnrollmentGroup(certificates, g)
+		if err != nil {
+			continue
+		}
+		c.verifiedGroupIDs = append(c.verifiedGroupIDs, g.GetId())
+		c.chains = appendChains(c.chains, verified)
+	}
+	return nil
 }
 
 // maxCandidateRounds limits the loading of the candidate enrollment groups of the issuers found by the verification.
