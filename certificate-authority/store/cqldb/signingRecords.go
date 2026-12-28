@@ -11,7 +11,6 @@ import (
 	"github.com/gocql/gocql"
 	"github.com/plgd-dev/hub/v2/certificate-authority/store"
 	"github.com/plgd-dev/hub/v2/pkg/cqldb"
-	"github.com/plgd-dev/hub/v2/pkg/log"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/cqrs/utils"
 )
 
@@ -351,7 +350,7 @@ func (s *Store) LoadSigningRecords(ctx context.Context, owner string, query *sto
 		ctx:      ctx,
 		s:        s,
 		queries:  toSigningRecordsQueryFilter(owner, query, true),
-		provided: make(map[string]struct{}, 32),
+		provided: make(map[primaryKeyValues]struct{}, 32),
 	}
 	var err error
 	for {
@@ -388,7 +387,7 @@ type SigningRecordsIterator struct {
 	queriesIdx int
 	iter       *gocql.Iter
 	err        error
-	provided   map[string]struct{}
+	provided   map[primaryKeyValues]struct{}
 }
 
 func (i *SigningRecordsIterator) nextQuery() bool {
@@ -418,9 +417,11 @@ func (i *SigningRecordsIterator) close() error {
 
 func (i *SigningRecordsIterator) Next(_ context.Context, s *store.SigningRecord) bool {
 	for i.next(s) {
-		if _, ok := i.provided[s.GetId()]; !ok {
-			// filter duplicated records
-			i.provided[s.GetId()] = struct{}{}
+		// filter duplicated rows of a record: records of different owners can have the same ID (the ID does not
+		// contain the owner), so a record is identified by its primary key
+		key := primaryKeyValues{id: s.GetId(), owner: s.GetOwner(), commonName: s.GetCommonName()}
+		if _, ok := i.provided[key]; !ok {
+			i.provided[key] = struct{}{}
 			return true
 		}
 	}
@@ -474,10 +475,11 @@ func (s *Store) BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName fu
 	var updates []update
 	now := time.Now().UnixNano()
 	var data []byte
+	var errs []error
 	for iter.Scan(&data) {
 		var sr store.SigningRecord
 		if err := utils.Unmarshal(data, &sr); err != nil {
-			log.Errorf("cannot decode signing record: %v", err)
+			errs = append(errs, fmt.Errorf("cannot decode signing record: %w", err))
 			continue
 		}
 		if sr.GetDeviceId() != "" || sr.GetCredential().GetValidUntilDate() <= now {
@@ -497,14 +499,32 @@ func (s *Store) BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName fu
 	for _, u := range updates {
 		applied, err := s.setDeviceID(ctx, u.record, u.data)
 		if err != nil {
-			log.Errorf("cannot set the device ID of signing record %v: %v", u.record.GetId(), err)
+			errs = append(errs, fmt.Errorf("cannot set the device ID of signing record %v: %w", u.record.GetId(), err))
 			continue
 		}
 		if applied {
 			count++
 		}
 	}
-	return count, nil
+	return count, errors.Join(errs...)
+}
+
+func (s *Store) LoadOwners(ctx context.Context, p func(owner string) error) error {
+	// the owner is not a partition key: all records are read
+	iter := s.Session().Query(cqldb.SelectCommand + " " + ownerKey + " " + cqldb.FromClause + " " + s.Table()).WithContext(ctx).Iter()
+	seen := make(map[string]struct{})
+	var owner string
+	for iter.Scan(&owner) {
+		if _, ok := seen[owner]; ok {
+			continue
+		}
+		seen[owner] = struct{}{}
+		if err := p(owner); err != nil {
+			_ = iter.Close()
+			return err
+		}
+	}
+	return iter.Close()
 }
 
 // setDeviceID stores the record with the device ID if the stored data were not changed meanwhile (e.g. the record was

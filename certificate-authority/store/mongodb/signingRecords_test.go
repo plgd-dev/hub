@@ -2,6 +2,7 @@ package mongodb_test
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"strings"
 	"testing"
@@ -514,29 +515,30 @@ func TestStoreBackfillDeviceIDs(t *testing.T) {
 	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff1", "UUID:9D017FAD-2961-4FCC-94A9-1E1291A88FFD")))
 	// a record whose common name is not a UUID
 	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff2", "uuid:not-a-uuid")))
+	// a record whose common name contains the UUID after a text (read by iotivity-lite)
+	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff4", "device uuid:"+deviceID)))
 	// an expired record is not used by the ownership check: it stays a non-device record removed by the clean-up
 	expired := newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff3", "uuid:"+deviceID)
 	expired.Credential.ValidUntilDate = time.Now().Add(-time.Hour).UnixNano()
 	require.NoError(t, s.UpdateSigningRecord(ctx, expired))
 
 	deviceIDFromCommonName := func(commonName string) (string, bool) {
-		if strings.EqualFold(commonName, "uuid:"+deviceID) {
+		if strings.EqualFold(commonName, "uuid:"+deviceID) || commonName == "device uuid:"+deviceID {
 			return deviceID, true
 		}
 		return "", false
 	}
 	n, err := s.BackfillDeviceIDs(ctx, deviceIDFromCommonName)
 	require.NoError(t, err)
-	require.Equal(t, int64(1), n)
-	var found []*store.SigningRecord
+	require.Equal(t, int64(2), n)
+	var found []string
 	err = s.LoadSigningRecords(ctx, "", &store.SigningRecordsQuery{DeviceIdFilter: []string{deviceID}}, func(sr *store.SigningRecord) error {
-		found = append(found, sr)
+		require.Equal(t, deviceID, sr.GetDeviceId())
+		found = append(found, sr.GetId())
 		return nil
 	})
 	require.NoError(t, err)
-	require.Len(t, found, 1)
-	require.Equal(t, "9d017fad-2961-4fcc-94a9-1e1291a88ff1", found[0].GetId())
-	require.Equal(t, deviceID, found[0].GetDeviceId())
+	require.ElementsMatch(t, []string{"9d017fad-2961-4fcc-94a9-1e1291a88ff1", "9d017fad-2961-4fcc-94a9-1e1291a88ff4"}, found)
 
 	// the records are not updated again
 	n, err = s.BackfillDeviceIDs(ctx, deviceIDFromCommonName)
@@ -547,4 +549,44 @@ func TestStoreBackfillDeviceIDs(t *testing.T) {
 	n, err = s.DeleteNonDeviceExpiredRecords(ctx, time.Now())
 	require.NoError(t, err)
 	require.Equal(t, int64(1), n)
+}
+
+func TestStoreLoadOwners(t *testing.T) {
+	s, cleanUpStore := test.NewMongoStore(t)
+	defer cleanUpStore()
+	ctx := context.Background()
+
+	ids := []string{"9d017fad-2961-4fcc-94a9-1e1291a88ff5", "9d017fad-2961-4fcc-94a9-1e1291a88ff6", "9d017fad-2961-4fcc-94a9-1e1291a88ff7"}
+	owners := []string{"owner", "9D017FAD-2961-4FCC-94A9-1E1291A88FFD", "owner"}
+	for i, id := range ids {
+		require.NoError(t, s.UpdateSigningRecord(ctx, &store.SigningRecord{
+			Id:           id,
+			Owner:        owners[i],
+			CommonName:   "commonName" + id,
+			PublicKey:    "publicKey",
+			CreationDate: time.Now().UnixNano(),
+			Credential: &pb.CredentialStatus{
+				CertificatePem: "certificate",
+				Date:           time.Now().UnixNano(),
+				ValidUntilDate: time.Now().Add(time.Hour).UnixNano(),
+				Serial:         big.NewInt(42).String(),
+				IssuerId:       "42424242-4242-4242-4242-424242424242",
+			},
+		}))
+	}
+	var got []string
+	err := s.LoadOwners(ctx, func(owner string) error {
+		got = append(got, owner)
+		return nil
+	})
+	require.NoError(t, err)
+	// every owner is returned once, in the stored spelling
+	require.ElementsMatch(t, []string{"owner", "9D017FAD-2961-4FCC-94A9-1E1291A88FFD"}, got)
+
+	// an error of the callback stops the loading
+	errStop := errors.New("stop")
+	err = s.LoadOwners(ctx, func(string) error {
+		return errStop
+	})
+	require.ErrorIs(t, err, errStop)
 }

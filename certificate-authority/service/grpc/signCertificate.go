@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -41,13 +42,82 @@ func commonNameUUID(commonName string) (uuid.UUID, bool) {
 	return id, true
 }
 
-// DeviceIDFromCommonName returns the device ID (the canonical UUID) of a common name that consumers read as a UUID.
-func DeviceIDFromCommonName(commonName string) (string, bool) {
-	id, ok := commonNameUUID(commonName)
-	if !ok {
+// iotivityCommonNameUUIDString returns the 36 characters after the first "uuid:" in the common name, as iotivity-lite
+// reads them (up to a NUL character).
+func iotivityCommonNameUUIDString(commonName string) (string, bool) {
+	const prefix = "uuid:"
+	const uuidStrLen = 36
+	i := strings.Index(commonName, prefix)
+	if i < 0 || len(commonName)-i-len(prefix) < uuidStrLen {
 		return "", false
 	}
-	return id.String(), true
+	str := commonName[i+len(prefix) : i+len(prefix)+uuidStrLen]
+	if n := strings.IndexByte(str, 0); n >= 0 {
+		str = str[:n]
+	}
+	return str, true
+}
+
+// iotivityHexValue returns the value of a character as oc_str_to_uuid decodes it: a letter which is not a hex digit is
+// 0, another character is taken as a decimal digit.
+func iotivityHexValue(ch byte) byte {
+	switch {
+	case ch >= 'a' && ch <= 'f':
+		return ch - 'a' + 0x0a
+	case ch >= 'A' && ch <= 'F':
+		return ch - 'A' + 0x0a
+	case (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z'):
+		return 0
+	default:
+		return ch - '0'
+	}
+}
+
+// iotivityCommonNameUUID returns the UUID that iotivity-lite reads from a common name: the 36 characters after the first
+// "uuid:" in the common name are decoded by oc_str_to_uuid ('-' is skipped, the other characters are taken as hex
+// digits, so a malformed UUID can be read too).
+func iotivityCommonNameUUID(commonName string) (uuid.UUID, bool) {
+	str, ok := iotivityCommonNameUUIDString(commonName)
+	if !ok {
+		return uuid.Nil, false
+	}
+	var id uuid.UUID
+	j := 0
+	k := 1
+	var c byte
+	for idx := range len(str) {
+		if str[idx] == '-' {
+			continue
+		}
+		c |= iotivityHexValue(str[idx])
+		if (j+1)*2 == k {
+			if j == len(id) {
+				return uuid.Nil, false
+			}
+			id[j] = c
+			j++
+			c = 0
+		} else {
+			c <<= 4
+		}
+		k++
+	}
+	if j != len(id) {
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+// DeviceIDFromCommonName returns the device ID (the canonical UUID) of a common name that consumers read as a UUID:
+// plgd-dev/device reads uuid:<UUID> case-insensitively, iotivity-lite reads the UUID after the first "uuid:".
+func DeviceIDFromCommonName(commonName string) (string, bool) {
+	if id, ok := commonNameUUID(commonName); ok {
+		return id.String(), true
+	}
+	if id, ok := iotivityCommonNameUUID(commonName); ok {
+		return id.String(), true
+	}
+	return "", false
 }
 
 // validateCommonNameUUID requires a common name that consumers can read as a UUID to be exactly
@@ -164,12 +234,22 @@ func (s *CertificateAuthorityServer) checkCommonNameOwnership(ctx context.Contex
 	if deviceID == "" || deviceID == owner {
 		return nil
 	}
+	if !s.legacyRecords.migrated.Load() {
+		// a record stored before the ownership check could be missed
+		return errOwnershipNotVerified
+	}
 	// another representation of the owner UUID of the caller is checked as any other UUID (another owner can use
 	// another representation of the UUID)
 	errBelongsToAnotherOwner := fmt.Errorf("common name %v belongs to another owner", signingRecord.GetCommonName())
 	// the UUID is the owner UUID of another owner which has signing records (the owner UUID is stored as it is in the
-	// token, so the representations of the UUID are looked up)
-	for _, ownerID := range ownerUUIDRepresentations(deviceID) {
+	// token, so the representations of the UUID and the stored spellings of it are looked up)
+	ownerIDs := ownerUUIDRepresentations(deviceID)
+	for _, spelling := range s.legacyRecords.ownerSpellingsOf(deviceID) {
+		if !slices.Contains(ownerIDs, spelling) {
+			ownerIDs = append(ownerIDs, spelling)
+		}
+	}
+	for _, ownerID := range ownerIDs {
 		if ownerID == owner {
 			continue
 		}
@@ -190,6 +270,15 @@ func (s *CertificateAuthorityServer) checkCommonNameOwnership(ctx context.Contex
 		}
 		return nil
 	})
+}
+
+// updateSigningRecordErrorCode returns the status code of an error of updateSigningRecord: the client can retry
+// the request later while the records are migrated.
+func updateSigningRecordErrorCode(err error) codes.Code {
+	if errors.Is(err, errOwnershipNotVerified) {
+		return codes.Unavailable
+	}
+	return codes.InvalidArgument
 }
 
 func (s *CertificateAuthorityServer) updateSigningRecord(ctx context.Context, signingRecord *pb.SigningRecord) error {
@@ -230,7 +319,7 @@ func (s *CertificateAuthorityServer) SignCertificate(ctx context.Context, req *p
 	}
 	credential.CertificatePem = string(cert)
 	if err := s.updateSigningRecord(ctx, signingRecord); err != nil {
-		return nil, logger.LogAndReturnError(status.Errorf(codes.InvalidArgument, fmtError, err))
+		return nil, logger.LogAndReturnError(status.Errorf(updateSigningRecordErrorCode(err), fmtError, err))
 	}
 	logger.With("crt", string(cert)).Debugf("CertificateAuthorityServer.SignCertificate")
 

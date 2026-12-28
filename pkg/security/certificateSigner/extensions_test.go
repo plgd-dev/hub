@@ -130,6 +130,7 @@ func TestSignIgnoresCSRExtensions(t *testing.T) {
 	require.NoError(t, err)
 
 	type want struct {
+		err                map[string]bool
 		extKeyUsage        map[string][]x509.ExtKeyUsage
 		unknownExtKeyUsage map[string][]asn1.ObjectIdentifier
 		dnsNames           map[string][]string
@@ -213,6 +214,24 @@ func TestSignIgnoresCSRExtensions(t *testing.T) {
 			},
 		},
 		{
+			name: "only not allowed extended key usages",
+			exts: csrExtensions{
+				extKeyUsage: []asn1.ObjectIdentifier{oidCodeSigning},
+			},
+			want: want{
+				err: map[string]bool{
+					// the default usages are not added to a certificate restricted to another usage
+					"basic": true,
+				},
+				extKeyUsage: map[string][]x509.ExtKeyUsage{
+					"identity": {x509.ExtKeyUsageClientAuth, x509.ExtKeyUsageServerAuth},
+				},
+				unknownExtKeyUsage: map[string][]asn1.ObjectIdentifier{
+					"identity": {ExtendedKeyUsage_IDENTITY_CERTIFICATE},
+				},
+			},
+		},
+		{
 			name: "subject alternative names",
 			exts: csrExtensions{
 				dnsNames:       []string{"attacker.example.com"},
@@ -240,6 +259,10 @@ func TestSignIgnoresCSRExtensions(t *testing.T) {
 			t.Run(tt.name+"/"+signerName, func(t *testing.T) {
 				csr, priv := createCSRWithExtensions(t, "uuid:00000000-0000-0000-0000-000000000001", tt.exts)
 				got, err := signer.Sign(context.Background(), csr)
+				if tt.want.err[signerName] {
+					require.Error(t, err)
+					return
+				}
 				require.NoError(t, err)
 				certs, err := pkgX509.ParseX509(got)
 				require.NoError(t, err)

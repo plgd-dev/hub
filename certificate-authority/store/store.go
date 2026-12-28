@@ -55,10 +55,13 @@ type Store interface {
 	// Get valid latest issued or issue a new one revocation list
 	GetLatestIssuedOrIssueRevocationList(ctx context.Context, issuerID string, validFor time.Duration) (*RevocationList, error)
 
-	// BackfillDeviceIDs sets the device ID of the stored signing records without a device ID whose common name identifies
-	// a device (deviceIDFromCommonName returns the device ID), e.g. records stored before the device ID was taken from
-	// every form of the common name that consumers read as a UUID. It returns the number of updated records.
+	// BackfillDeviceIDs sets the device ID of the stored active signing records without a device ID whose common name
+	// identifies a device (deviceIDFromCommonName returns the device ID), e.g. records stored before the device ID was
+	// taken from every form of the common name that consumers read as a UUID. It returns the number of updated records.
+	// An error is returned if a record could not be processed (the records that could be processed are updated).
 	BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName func(commonName string) (string, bool)) (int64, error)
+	// LoadOwners calls p for every distinct owner of the stored signing records.
+	LoadOwners(ctx context.Context, p func(owner string) error) error
 
 	// Removed matched signing records and move them to a revocation list.
 	RevokeSigningRecords(ctx context.Context, ownerID string, query *RevokeSigningRecordsQuery) (int64, error)

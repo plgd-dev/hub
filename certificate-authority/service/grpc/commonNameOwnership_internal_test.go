@@ -53,6 +53,21 @@ func (s *memStore) BackfillDeviceIDs(_ context.Context, deviceIDFromCommonName f
 	return count, nil
 }
 
+func (s *memStore) LoadOwners(_ context.Context, p func(string) error) error {
+	s.mutex.Lock()
+	owners := make(map[string]struct{})
+	for _, r := range s.records {
+		owners[r.GetOwner()] = struct{}{}
+	}
+	s.mutex.Unlock()
+	for owner := range owners {
+		if err := p(owner); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *memStore) SupportsRevocationList() bool {
 	return false
 }
@@ -125,6 +140,7 @@ func newTestCertificateAuthorityServer(t *testing.T, s store.Store, hubID string
 		hubID:      hubID,
 	}
 	ca.signer.Store(signer)
+	require.NoError(t, ca.migrateLegacyRecords(context.Background()))
 	return ca
 }
 

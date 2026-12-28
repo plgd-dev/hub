@@ -157,6 +157,10 @@ func (s *CertificateSigner) Sign(_ context.Context, csr []byte) ([]byte, error) 
 	if template.IsCA {
 		return nil, errors.New("cannot sign CA certificate")
 	}
+	if len(template.ExtKeyUsage) == 0 && len(template.UnknownExtKeyUsage) == 0 {
+		// a certificate without the extended key usage extension is not restricted to a usage
+		return nil, errors.New("requested extended key usages are not allowed")
+	}
 	signedCsr, err := x509.CreateCertificate(rand.Reader, &template, s.caCert[0], parsedCSR.PublicKey, s.caKey)
 	if err != nil {
 		return nil, err

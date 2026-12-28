@@ -18,7 +18,7 @@ var (
 	oidExtKeyUsageClientAuth     = asn1.ObjectIdentifier{1, 3, 6, 1, 5, 5, 7, 3, 2}
 )
 
-// defaultExtKeyUsages are used when the CSR does not request any allowed extended key usage.
+// defaultExtKeyUsages are used when the CSR does not contain the extended key usage extension.
 var defaultExtKeyUsages = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth}
 
 // parseExtKeyUsageExtension returns the OIDs of an extended key usage extension.
@@ -64,10 +64,12 @@ func (a *allowedExtKeyUsages) add(oid asn1.ObjectIdentifier) {
 // usages are dropped.
 func getAllowedExtKeyUsages(csr *x509.CertificateRequest) ([]x509.ExtKeyUsage, []asn1.ObjectIdentifier, error) {
 	var allowed allowedExtKeyUsages
+	requested := false
 	for _, ext := range csr.Extensions {
 		if !ext.Id.Equal(oidExtensionExtendedKeyUsage) {
 			continue
 		}
+		requested = true
 		oids, err := parseExtKeyUsageExtension(ext.Value)
 		if err != nil {
 			return nil, nil, err
@@ -76,9 +78,12 @@ func getAllowedExtKeyUsages(csr *x509.CertificateRequest) ([]x509.ExtKeyUsage, [
 			allowed.add(oid)
 		}
 	}
-	if len(allowed.extKeyUsage) == 0 && len(allowed.unknownExtKeyUsage) == 0 {
-		allowed.extKeyUsage = slices.Clone(defaultExtKeyUsages)
+	if !requested {
+		// the CSR does not restrict the usage of the certificate
+		return slices.Clone(defaultExtKeyUsages), nil, nil
 	}
+	// the default usages are not added when the CSR restricts the certificate to usages which are not allowed: the
+	// certificate would get usages which were not requested
 	return allowed.extKeyUsage, allowed.unknownExtKeyUsage, nil
 }
 

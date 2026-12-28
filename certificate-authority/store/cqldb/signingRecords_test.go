@@ -2,6 +2,7 @@ package cqldb_test
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"strconv"
 	"strings"
@@ -652,4 +653,81 @@ func TestStoreBackfillDeviceIDs(t *testing.T) {
 	n, err = s.BackfillDeviceIDs(ctx, deviceIDFromCommonName)
 	require.NoError(t, err)
 	require.Equal(t, int64(0), n)
+}
+
+func TestStoreLoadSigningRecordsSameIDOfOwners(t *testing.T) {
+	s, cleanUpStore := test.NewCQLStore(t)
+	defer cleanUpStore()
+	ctx := context.Background()
+
+	// the ID is computed from the common name and the public key: the records of two owners have the same ID
+	const id = "9d017fad-2961-4fcc-94a9-1e1291a88ff3"
+	const deviceID = "9d017fad-2961-4fcc-94a9-1e1291a88ffd"
+	owners := []string{"a-owner", "b-owner"}
+	for _, owner := range owners {
+		require.NoError(t, s.UpdateSigningRecord(ctx, &store.SigningRecord{
+			Id:           id,
+			Owner:        owner,
+			CommonName:   "uuid:" + deviceID,
+			DeviceId:     deviceID,
+			PublicKey:    "publicKey",
+			CreationDate: time.Now().UnixNano(),
+			Credential: &pb.CredentialStatus{
+				CertificatePem: "certificate",
+				Date:           time.Now().UnixNano(),
+				ValidUntilDate: time.Now().Add(time.Hour).UnixNano(),
+				Serial:         big.NewInt(42).String(),
+				IssuerId:       "42424242-4242-4242-4242-424242424242",
+			},
+		}))
+	}
+
+	// the lookup across owners returns the record of each owner
+	var found []string
+	err := s.LoadSigningRecords(ctx, "", &store.SigningRecordsQuery{DeviceIdFilter: []string{deviceID}}, func(sr *store.SigningRecord) error {
+		found = append(found, sr.GetOwner())
+		return nil
+	})
+	require.NoError(t, err)
+	require.ElementsMatch(t, owners, found)
+}
+
+func TestStoreLoadOwners(t *testing.T) {
+	s, cleanUpStore := test.NewCQLStore(t)
+	defer cleanUpStore()
+	ctx := context.Background()
+
+	ids := []string{"9d017fad-2961-4fcc-94a9-1e1291a88ff5", "9d017fad-2961-4fcc-94a9-1e1291a88ff6", "9d017fad-2961-4fcc-94a9-1e1291a88ff7"}
+	owners := []string{"owner", "9D017FAD-2961-4FCC-94A9-1E1291A88FFD", "owner"}
+	for i, id := range ids {
+		require.NoError(t, s.UpdateSigningRecord(ctx, &store.SigningRecord{
+			Id:           id,
+			Owner:        owners[i],
+			CommonName:   "commonName" + id,
+			PublicKey:    "publicKey",
+			CreationDate: time.Now().UnixNano(),
+			Credential: &pb.CredentialStatus{
+				CertificatePem: "certificate",
+				Date:           time.Now().UnixNano(),
+				ValidUntilDate: time.Now().Add(time.Hour).UnixNano(),
+				Serial:         big.NewInt(42).String(),
+				IssuerId:       "42424242-4242-4242-4242-424242424242",
+			},
+		}))
+	}
+	var got []string
+	err := s.LoadOwners(ctx, func(owner string) error {
+		got = append(got, owner)
+		return nil
+	})
+	require.NoError(t, err)
+	// every owner is returned once, in the stored spelling
+	require.ElementsMatch(t, []string{"owner", "9D017FAD-2961-4FCC-94A9-1E1291A88FFD"}, got)
+
+	// an error of the callback stops the loading
+	errStop := errors.New("stop")
+	err = s.LoadOwners(ctx, func(string) error {
+		return errStop
+	})
+	require.ErrorIs(t, err, errStop)
 }
