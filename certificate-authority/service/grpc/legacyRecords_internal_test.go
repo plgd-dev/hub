@@ -90,7 +90,8 @@ func TestSignLegacyOwnerInMixedCase(t *testing.T) {
 	for name, fn := range testSignFuncs {
 		t.Run(name, func(t *testing.T) {
 			s := newMemStore()
-			victim := uuid.NewString()
+			// the first group contains letters, so the owner stored in upper case differs from the canonical one
+			const victim = "9d017fad-2961-4fcc-94a9-1e1291a88ffd"
 			mixed := strings.ToUpper(victim[:8]) + victim[8:]
 			// a record of an owner stored in mixed case with a common name which is not a device
 			storeLegacyRecord(s, mixed, victim)

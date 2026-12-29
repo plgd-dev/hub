@@ -756,7 +756,10 @@ func TestStoreLoadUUIDCommonNameRecords(t *testing.T) {
 	active := time.Now().Add(time.Hour)
 	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff8", "device UUID:x", active)))
 	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff9", "not a device", active)))
-	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ffa", "uuid:expired", time.Now().Add(-time.Hour))))
+	// a record without a device ID is stored with the TTL of its certificate, an expired one must be a device record
+	expired := newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ffa", "uuid:9d017fad-2961-4fcc-94a9-1e1291a88ffb", time.Now().Add(-time.Hour))
+	expired.DeviceId = "9d017fad-2961-4fcc-94a9-1e1291a88ffb"
+	require.NoError(t, s.UpdateSigningRecord(ctx, expired))
 
 	var got []string
 	err := s.LoadUUIDCommonNameRecords(ctx, func(sr *store.SigningRecord) error {

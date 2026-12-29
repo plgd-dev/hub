@@ -13,6 +13,7 @@ import (
 	"github.com/plgd-dev/hub/v2/certificate-authority/test"
 	hubTest "github.com/plgd-dev/hub/v2/test"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
 )
 
 func constDate() time.Time {
@@ -625,4 +626,28 @@ func TestStoreLoadUUIDCommonNameRecords(t *testing.T) {
 	require.NoError(t, err)
 	// only the active records whose common name contains "uuid:" in any case
 	require.Equal(t, []string{"9d017fad-2961-4fcc-94a9-1e1291a88ff8"}, got)
+}
+
+func TestStoreLoadUUIDCommonNameRecordsDecodeError(t *testing.T) {
+	s, cleanUpStore := test.NewMongoStore(t)
+	defer cleanUpStore()
+	ctx := context.Background()
+
+	// an active record which cannot be decoded
+	_, err := s.Collection("signedCertificateRecords").InsertOne(ctx, bson.M{
+		"_id":                 "9d017fad-2961-4fcc-94a9-1e1291a88ff8",
+		store.OwnerKey:        "owner",
+		store.CommonNameKey:   "uuid:9d017fad-2961-4fcc-94a9-1e1291a88ff8",
+		store.CreationDateKey: "not a number",
+		store.CredentialKey: bson.M{
+			store.ValidUntilDateKey: time.Now().Add(time.Hour).UnixNano(),
+		},
+	})
+	require.NoError(t, err)
+
+	err = s.LoadUUIDCommonNameRecords(ctx, func(*store.SigningRecord) error {
+		return nil
+	})
+	// the loader does not end as if all records were visited
+	require.Error(t, err)
 }

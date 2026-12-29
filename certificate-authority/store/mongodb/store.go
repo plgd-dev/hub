@@ -43,17 +43,25 @@ var commonNameKeyQueryIndex = mongo.IndexModel{
 
 type MongoIterator[T any] struct {
 	Cursor *mongo.Cursor
+	err    error
 }
 
 func (i *MongoIterator[T]) Next(ctx context.Context, s *T) bool {
 	if !i.Cursor.Next(ctx) {
 		return false
 	}
-	err := i.Cursor.Decode(s)
-	return err == nil
+	if err := i.Cursor.Decode(s); err != nil {
+		// the cursor does not keep a decode error, the iteration must not end as if all documents were visited
+		i.err = err
+		return false
+	}
+	return true
 }
 
 func (i *MongoIterator[T]) Err() error {
+	if i.err != nil {
+		return i.err
+	}
 	return i.Cursor.Err()
 }
 
