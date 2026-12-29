@@ -159,6 +159,16 @@ func TestSignLegacyRecordReadDifferently(t *testing.T) {
 			require.Error(t, o.sign("owner-2", "uuid:"+deviceID))
 			require.Error(t, o.sign("owner-2", "uuid:"+iotivityID.String()))
 			require.NoError(t, o.sign(owner1, "uuid:"+iotivityID.String()))
+
+			// the UUIDs are released when the records of the owner are deleted
+			s.mutex.Lock()
+			for id, r := range s.records {
+				if r.GetOwner() == owner1 {
+					delete(s.records, id)
+				}
+			}
+			s.mutex.Unlock()
+			require.NoError(t, o.sign("owner-2", "uuid:"+iotivityID.String()))
 		})
 	}
 }

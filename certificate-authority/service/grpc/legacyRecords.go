@@ -39,6 +39,7 @@ type legacyRecords struct {
 }
 
 type otherReading struct {
+	id         string
 	owner      string
 	validUntil int64
 }
@@ -88,7 +89,7 @@ func (s *CertificateAuthorityServer) migrateLegacyRecords(ctx context.Context) e
 	err = s.store.LoadUUIDCommonNameRecords(ctx, func(sr *store.SigningRecord) error {
 		for _, id := range deviceIDReadings(sr.GetCommonName()) {
 			if id != sr.GetDeviceId() {
-				readings[id] = append(readings[id], otherReading{owner: sr.GetOwner(), validUntil: sr.GetCredential().GetValidUntilDate()})
+				readings[id] = append(readings[id], otherReading{id: sr.GetId(), owner: sr.GetOwner(), validUntil: sr.GetCredential().GetValidUntilDate()})
 			}
 		}
 		return nil

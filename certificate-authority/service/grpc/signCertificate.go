@@ -281,10 +281,8 @@ func (s *CertificateAuthorityServer) checkCommonNameOwnership(ctx context.Contex
 	}
 	// the UUID is read from the common name of an active legacy record of another owner which stores another device ID
 	now := time.Now().UnixNano()
-	for _, r := range s.legacyRecords.otherReadingsOf(deviceID) {
-		if r.owner != owner && r.validUntil > now {
-			return errBelongsToAnotherOwner
-		}
+	if err := s.checkOtherReadings(ctx, deviceID, owner, now, errBelongsToAnotherOwner); err != nil {
+		return err
 	}
 	// the UUID is used by an active signing record of another owner
 	return s.store.LoadSigningRecords(ctx, "", &store.SigningRecordsQuery{
@@ -295,6 +293,29 @@ func (s *CertificateAuthorityServer) checkCommonNameOwnership(ctx context.Contex
 		}
 		return nil
 	})
+}
+
+// checkOtherReadings returns errBelongs if the device ID is read from the common name of an active legacy record of
+// another owner which stores another device ID. The record is looked up, so the device ID is released when the record
+// is deleted or revoked.
+func (s *CertificateAuthorityServer) checkOtherReadings(ctx context.Context, deviceID, owner string, now int64, errBelongs error) error {
+	for _, r := range s.legacyRecords.otherReadingsOf(deviceID) {
+		if r.owner == owner || r.validUntil <= now {
+			continue
+		}
+		err := s.store.LoadSigningRecords(ctx, r.owner, &store.SigningRecordsQuery{
+			IdFilter: []string{r.id},
+		}, func(sr *store.SigningRecord) error {
+			if sr.GetCredential().GetValidUntilDate() > now {
+				return errBelongs
+			}
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // updateSigningRecordErrorCode returns the status code of an error of updateSigningRecord: the client can retry
