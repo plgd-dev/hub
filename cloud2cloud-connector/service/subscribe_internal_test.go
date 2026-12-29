@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/plgd-dev/go-coap/v3/pkg/cache"
 	"github.com/stretchr/testify/require"
@@ -22,6 +23,12 @@ func TestSubscribeKeepsPendingSubscriptionWithUnknownID(t *testing.T) {
 			name:        "accepted with an unreadable ID",
 			status:      http.StatusCreated,
 			body:        "{",
+			wantPending: true,
+		},
+		{
+			name:        "accepted without an ID",
+			status:      http.StatusCreated,
+			body:        "{}",
 			wantPending: true,
 		},
 		{
@@ -57,4 +64,25 @@ func TestSubscribeKeepsPendingSubscriptionWithUnknownID(t *testing.T) {
 			require.Len(t, pending, 1)
 		})
 	}
+}
+
+func TestStoreSubscribedDuplicate(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	// the linked account has the devices subscription "sub", e.g. bound by an event of an earlier attempt
+	sub := Subscription{
+		ID:              "other",
+		Type:            Type_Devices,
+		LinkedAccountID: "victimAccount",
+		LinkedCloudID:   "cloud",
+		SigningSecret:   testSigningSecret,
+		CorrelationID:   "pending",
+	}
+	rh.subManager.cache.LoadOrStore("pending", cache.NewElement(SubscriptionData{subscription: sub}, time.Now().Add(time.Minute), nil))
+	// the caller cancels the duplicate subscription
+	require.Error(t, rh.subManager.storeSubscribed(sub))
+	require.Nil(t, rh.subManager.cache.Load("pending"))
+	_, ok := rh.store.LoadSubscription("other")
+	require.False(t, ok)
+	_, ok = rh.store.LoadSubscription("sub")
+	require.True(t, ok)
 }

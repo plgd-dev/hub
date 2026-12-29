@@ -159,6 +159,9 @@ func subscribe(ctx context.Context, tracerProvider trace.TracerProvider, href, c
 	if err != nil {
 		return resp, fmt.Errorf("%w: %w", errSubscriptionIDUnknown, err)
 	}
+	if resp.SubscriptionID == "" {
+		return resp, errSubscriptionIDUnknown
+	}
 	return resp, nil
 }
 
@@ -249,9 +252,17 @@ func (s *SubscriptionManager) storeSubscribed(sub Subscription) error {
 		}
 		return nil
 	}
-	_, _, err := s.store.LoadOrCreateSubscription(sub)
+	stored, loaded, err := s.store.LoadOrCreateSubscription(sub)
 	s.cache.Delete(sub.CorrelationID)
-	return err
+	if err != nil {
+		return err
+	}
+	if loaded && stored.subscription.ID != sub.ID {
+		// another subscription of the same target was bound meanwhile, the caller cancels this one
+		return fmt.Errorf("subscription(CorrelationID: %v, ID: %v) duplicates subscription(CorrelationID: %v, ID: %v)",
+			sub.CorrelationID, sub.ID, stored.subscription.CorrelationID, stored.subscription.ID)
+	}
+	return nil
 }
 
 // abortPending ends a pending subscription whose subscribe request failed. A subscription accepted by the linked cloud
