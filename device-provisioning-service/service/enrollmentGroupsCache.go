@@ -328,7 +328,7 @@ type candidateGroups struct {
 func (c *candidateGroups) add(certificates []*x509.Certificate, loaded []*EnrollmentGroup) error {
 	for _, g := range loaded {
 		if i := slices.IndexFunc(c.groups, func(l *EnrollmentGroup) bool { return l.GetId() == g.GetId() }); i >= 0 {
-			if !proto.Equal(c.groups[i].EnrollmentGroup, g.EnrollmentGroup) {
+			if !sameEnrollmentGroup(c.groups[i], g) {
 				log.Warnf("the device cannot be provisioned: enrollment group %v was changed during the selection", g.GetId())
 				return errEnrollmentGroupNotUsable
 			}
@@ -343,6 +343,15 @@ func (c *candidateGroups) add(certificates []*x509.Certificate, loaded []*Enroll
 		c.chains = appendChains(c.chains, verified)
 	}
 	return nil
+}
+
+// sameEnrollmentGroup reports whether a group loaded again is the same: the file of the attestation certificate chain
+// can change while its reference stays the same.
+func sameEnrollmentGroup(a, b *EnrollmentGroup) bool {
+	return proto.Equal(a.EnrollmentGroup, b.EnrollmentGroup) &&
+		slices.EqualFunc(a.AttestationMechanismX509CertificateChain, b.AttestationMechanismX509CertificateChain, func(x, y *x509.Certificate) bool {
+			return x.Equal(y)
+		})
 }
 
 // maxCandidateRounds limits the loading of the candidate enrollment groups of the issuers found by the verification.

@@ -295,3 +295,18 @@ func TestIssuerNamesOfChains(t *testing.T) {
 	require.Equal(t, []string{"intermediate", "root"}, got)
 	require.Empty(t, issuerNamesOfChains(nil))
 }
+
+func TestCandidateGroupsAddChanged(t *testing.T) {
+	ca := newTestCert(t, "ca", true, nil)
+	otherCA := newTestCert(t, "ca", true, nil)
+	device := newTestCert(t, "device", false, &ca)
+	certificates := []*x509.Certificate{device.cert}
+
+	var cands candidateGroups
+	require.NoError(t, cands.add(certificates, []*EnrollmentGroup{newTestEnrollmentGroup("group", "owner", ca.cert)}))
+	// the same group loaded again
+	require.NoError(t, cands.add(certificates, []*EnrollmentGroup{newTestEnrollmentGroup("group", "owner", ca.cert)}))
+	// the file of the attestation certificate chain was changed, its reference is the same
+	err := cands.add(certificates, []*EnrollmentGroup{newTestEnrollmentGroup("group", "owner", otherCA.cert)})
+	require.ErrorIs(t, err, errEnrollmentGroupNotUsable)
+}
