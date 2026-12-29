@@ -16,8 +16,9 @@ import (
 //
 // Decoders produce other types for nested content: map[any]any for nested maps, []byte for byte strings,
 // time.Time for tagged times and big.Int for bignums. Maps with integer keys get decimal string keys, byte strings
-// are encoded to base64 and times to RFC 3339 strings in UTC. Values of other types (e.g. an unknown CBOR tag) are
-// converted to null, so a filter that does not read them is not affected. Map keys of other types return an error.
+// are encoded to base64 and times to RFC 3339 strings in UTC. A value of another type (e.g. an unknown CBOR tag) or a
+// map key of another type returns an error, so the whole input is rejected: a condition cannot match content which it
+// cannot see.
 // The input is not modified.
 func normalize(v any) (any, error) {
 	return normalizeContext(context.Background(), v)
