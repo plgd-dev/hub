@@ -273,3 +273,24 @@ func TestStoreSubscribed(t *testing.T) {
 	_, ok = rh.store.LoadSubscription("new")
 	require.False(t, ok)
 }
+
+func TestCheckEventTimestamp(t *testing.T) {
+	now := time.Now()
+	require.NoError(t, checkEventTimestamp(now, now, time.Minute))
+	require.NoError(t, checkEventTimestamp(now.Add(-time.Minute), now, time.Minute))
+	require.NoError(t, checkEventTimestamp(now.Add(time.Minute), now, time.Minute))
+	// an event recorded earlier is not accepted again
+	require.Error(t, checkEventTimestamp(now.Add(-time.Minute-time.Second), now, time.Minute))
+	// the clock of the linked cloud is too far ahead
+	require.Error(t, checkEventTimestamp(now.Add(time.Minute+time.Second), now, time.Minute))
+}
+
+func TestProcessEventOldTimestamp(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	r := newTestEventRequest("sub", "signature", failingReader{t: t})
+	r.Header.Set(events.EventTimestampKey, strconv.FormatInt(time.Now().Add(-DefaultMaxEventAge-time.Minute).Unix(), 10))
+	w := httptest.NewRecorder()
+	rh.ProcessEvent(w, r)
+	// the body of an old event is not read
+	require.Equal(t, http.StatusBadRequest, w.Code)
+}

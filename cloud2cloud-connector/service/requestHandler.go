@@ -37,6 +37,7 @@ type RequestHandler struct {
 	validator          pkgHttpJwt.Validator
 	administrators     map[string]struct{}
 	maxRequestBodySize int64
+	maxEventAge        time.Duration
 	provider           *pkgOAuth2.PlgdProvider
 	store              *Store
 	provisionCache     *cache.Cache[string, ProvisionCacheData]
@@ -79,6 +80,7 @@ func NewRequestHandler(
 		validator:          validator,
 		administrators:     administrators,
 		maxRequestBodySize: config.GetMaxRequestBodySize(),
+		maxEventAge:        config.GetMaxEventAge(),
 		provider:           provider,
 		subManager:         subManager,
 		store:              store,

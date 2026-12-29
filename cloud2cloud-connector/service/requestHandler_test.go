@@ -108,6 +108,7 @@ func newTestRequestHandler(t *testing.T, administrators ...string) *RequestHandl
 		validator:          hmacOwnerValidator{},
 		administrators:     administratorsMap,
 		maxRequestBodySize: DefaultMaxRequestBodySize,
+		maxEventAge:        DefaultMaxEventAge,
 		store:              s,
 		subManager: &SubscriptionManager{
 			store: s,

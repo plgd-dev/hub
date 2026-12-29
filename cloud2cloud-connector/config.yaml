@@ -23,6 +23,8 @@ apis:
     eventsURL: ""
     # Maximal size of a request body in bytes, e.g. of an event sent by a linked cloud. 0 means 4194304.
     maxRequestBodySize: 4194304
+    # Maximal difference between the timestamp of an event sent by a linked cloud and the current time. 0 means 5m.
+    maxEventAge: 5m
     pullDevices:
       disabled: true
       interval: 5s

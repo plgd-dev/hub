@@ -53,14 +53,20 @@ func (c *APIsConfig) Validate() error {
 // DefaultMaxRequestBodySize is used when maxRequestBodySize is not set.
 const DefaultMaxRequestBodySize = 4 * 1024 * 1024
 
+// DefaultMaxEventAge is used when maxEventAge is not set.
+const DefaultMaxEventAge = 5 * time.Minute
+
 type HTTPConfig struct {
 	EventsURL string `yaml:"eventsURL" json:"eventsUrl"`
 	// MaxRequestBodySize is the maximal size of a request body in bytes. Zero means DefaultMaxRequestBodySize.
-	MaxRequestBodySize int64               `yaml:"maxRequestBodySize" json:"maxRequestBodySize"`
-	PullDevices        PullDevicesConfig   `yaml:"pullDevices" json:"pullDevices"`
-	Connection         listener.Config     `yaml:",inline" json:",inline"`
-	Authorization      AuthorizationConfig `yaml:"authorization" json:"authorization"`
-	Server             server.Config       `yaml:",inline" json:",inline"`
+	MaxRequestBodySize int64 `yaml:"maxRequestBodySize" json:"maxRequestBodySize"`
+	// MaxEventAge is the maximal difference between the Event-Timestamp of an event from a linked cloud and the
+	// current time, so a recorded event cannot be sent again later. Zero means DefaultMaxEventAge.
+	MaxEventAge   time.Duration       `yaml:"maxEventAge" json:"maxEventAge"`
+	PullDevices   PullDevicesConfig   `yaml:"pullDevices" json:"pullDevices"`
+	Connection    listener.Config     `yaml:",inline" json:",inline"`
+	Authorization AuthorizationConfig `yaml:"authorization" json:"authorization"`
+	Server        server.Config       `yaml:",inline" json:",inline"`
 }
 
 type PullDevicesConfig struct {
@@ -97,12 +103,22 @@ func (c *HTTPConfig) GetMaxRequestBodySize() int64 {
 	return c.MaxRequestBodySize
 }
 
+func (c *HTTPConfig) GetMaxEventAge() time.Duration {
+	if c.MaxEventAge <= 0 {
+		return DefaultMaxEventAge
+	}
+	return c.MaxEventAge
+}
+
 func (c *HTTPConfig) Validate() error {
 	if c.EventsURL == "" {
 		return fmt.Errorf("eventsURL('%v')", c.EventsURL)
 	}
 	if c.MaxRequestBodySize < 0 {
 		return fmt.Errorf("maxRequestBodySize('%v')", c.MaxRequestBodySize)
+	}
+	if c.MaxEventAge < 0 {
+		return fmt.Errorf("maxEventAge('%v')", c.MaxEventAge)
 	}
 	if err := c.PullDevices.Validate(); err != nil {
 		return fmt.Errorf("pullDevices('%w')", err)
