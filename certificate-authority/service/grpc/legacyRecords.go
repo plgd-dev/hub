@@ -15,6 +15,9 @@ import (
 // the ownership of a device cannot be verified until then.
 var errOwnershipNotVerified = errors.New("the ownership of the device cannot be verified yet, the signing records are being migrated")
 
+// errOwnershipLookup is returned when the signing records cannot be loaded to verify the ownership of the device.
+var errOwnershipLookup = errors.New("the ownership of the device cannot be verified")
+
 // the intervals of the retries of a failed migration (variables for tests)
 var (
 	legacyRecordsMinRetryInterval = 10 * time.Second

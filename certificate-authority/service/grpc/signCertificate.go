@@ -276,16 +276,16 @@ func (s *CertificateAuthorityServer) checkCommonNameOwnership(ctx context.Contex
 			return errBelongsToAnotherOwner
 		})
 		if err != nil {
-			return err
+			return ownershipLookupError(err, errBelongsToAnotherOwner)
 		}
 	}
 	// the UUID is read from the common name of an active legacy record of another owner which stores another device ID
 	now := time.Now().UnixNano()
 	if err := s.checkOtherReadings(ctx, deviceID, owner, now, errBelongsToAnotherOwner); err != nil {
-		return err
+		return ownershipLookupError(err, errBelongsToAnotherOwner)
 	}
 	// the UUID is used by an active signing record of another owner
-	return s.store.LoadSigningRecords(ctx, "", &store.SigningRecordsQuery{
+	err := s.store.LoadSigningRecords(ctx, "", &store.SigningRecordsQuery{
 		DeviceIdFilter: []string{deviceID},
 	}, func(sr *store.SigningRecord) error {
 		if sr.GetOwner() != owner && sr.GetCredential().GetValidUntilDate() > now {
@@ -293,6 +293,16 @@ func (s *CertificateAuthorityServer) checkCommonNameOwnership(ctx context.Contex
 		}
 		return nil
 	})
+	return ownershipLookupError(err, errBelongsToAnotherOwner)
+}
+
+// ownershipLookupError marks an error of the store during the ownership check, so the client can retry the request
+// instead of getting the refusal of the common name.
+func ownershipLookupError(err, errBelongs error) error {
+	if err == nil || errors.Is(err, errBelongs) {
+		return err
+	}
+	return fmt.Errorf("%w: %w", errOwnershipLookup, err)
 }
 
 // checkOtherReadings returns errBelongs if the device ID is read from the common name of an active legacy record of
@@ -321,7 +331,7 @@ func (s *CertificateAuthorityServer) checkOtherReadings(ctx context.Context, dev
 // updateSigningRecordErrorCode returns the status code of an error of updateSigningRecord: the client can retry
 // the request later while the records are migrated.
 func updateSigningRecordErrorCode(err error) codes.Code {
-	if errors.Is(err, errOwnershipNotVerified) {
+	if errors.Is(err, errOwnershipNotVerified) || errors.Is(err, errOwnershipLookup) {
 		return codes.Unavailable
 	}
 	return codes.InvalidArgument

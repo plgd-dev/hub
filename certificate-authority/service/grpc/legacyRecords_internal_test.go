@@ -190,3 +190,27 @@ func TestSignLegacyRecordReadByIotivityOnly(t *testing.T) {
 		})
 	}
 }
+
+// failingLoadStore fails to load the signing records.
+type failingLoadStore struct {
+	*memStore
+}
+
+func (s *failingLoadStore) LoadSigningRecords(context.Context, string, *store.SigningRecordsQuery, store.Process[store.SigningRecord]) error {
+	return errors.New("store unavailable")
+}
+
+func TestSignOwnershipLookupFails(t *testing.T) {
+	for name, fn := range testSignFuncs {
+		t.Run(name, func(t *testing.T) {
+			s := newMemStore()
+			ca := newTestCertificateAuthorityServer(t, s, uuid.NewString())
+			ca.store = &failingLoadStore{memStore: s}
+			o := &ownershipTest{t: t, s: s, ca: ca, fn: fn, keys: make(map[string]*ecdsa.PrivateKey)}
+			// the client can retry the request when the ownership cannot be verified
+			err := o.sign(uuid.NewString(), "uuid:"+uuid.NewString())
+			require.Error(t, err)
+			require.Equal(t, codes.Unavailable, status.Code(err))
+		})
+	}
+}
