@@ -157,10 +157,14 @@ func subscribe(ctx context.Context, tracerProvider trace.TracerProvider, href, c
 	}
 	err = json.ReadFrom(io.LimitReader(httpResp.Body, maxLinkedCloudResponseBodySize), &resp)
 	if err != nil {
-		return resp, fmt.Errorf("cannot device response: %w", err)
+		return resp, fmt.Errorf("%w: %w", errSubscriptionIDUnknown, err)
 	}
 	return resp, nil
 }
+
+// errSubscriptionIDUnknown is returned when the linked cloud accepted the subscription, but its ID cannot be read from
+// the response. The subscription cannot be canceled without its ID.
+var errSubscriptionIDUnknown = errors.New("the linked cloud accepted the subscription, but its ID cannot be read from the response")
 
 func cancelSubscription(ctx context.Context, tracerProvider trace.TracerProvider, href string, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud) error {
 	client := linkedCloud.GetHTTPClient(tracerProvider)
@@ -248,6 +252,16 @@ func (s *SubscriptionManager) storeSubscribed(sub Subscription) error {
 	_, _, err := s.store.LoadOrCreateSubscription(sub)
 	s.cache.Delete(sub.CorrelationID)
 	return err
+}
+
+// abortPending ends a pending subscription whose subscribe request failed. A subscription accepted by the linked cloud
+// whose ID is unknown stays pending until it expires: its first verified event binds it, so it is not left in the
+// linked cloud without the connector knowing it.
+func (s *SubscriptionManager) abortPending(correlationID string, err error) {
+	if errors.Is(err, errSubscriptionIDUnknown) {
+		return
+	}
+	s.withdrawPending(correlationID)
 }
 
 // withdrawPending removes a pending subscription, an event received later does not bind it.

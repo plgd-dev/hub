@@ -50,7 +50,7 @@ func (s *SubscriptionManager) SubscribeToResource(ctx context.Context, deviceID,
 	}
 	sub.ID, err = s.subscribeToResource(ctx, linkedAccount, linkedCloud, correlationID, signingSecret, deviceID, href)
 	if err != nil {
-		s.withdrawPending(correlationID)
+		s.abortPending(correlationID, err)
 		return fmt.Errorf("cannot subscribe to device %v resource %v: %w", deviceID, href, err)
 	}
 	err = s.storeSubscribed(sub)

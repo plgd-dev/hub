@@ -64,7 +64,9 @@ func updateDeviceResource(ctx context.Context, tracerProvider trace.TracerProvid
 	respContentType := httpResp.Header.Get(events.ContentTypeKey)
 	respContent, err := readLinkedCloudResponse(httpResp.Body)
 	if err != nil {
-		// the linked cloud applied the update, only its response is not used
+		// the linked cloud applied the update, only its response is not used: the update is confirmed as applied without
+		// the content, so the caller gets a successful update without the representation of its result and must
+		// retrieve the resource to read its current state
 		return "", nil, commands.Status_OK, fmt.Errorf("cannot read update response: %w", err)
 	}
 
