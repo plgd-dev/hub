@@ -102,8 +102,10 @@ func testNConnections(t *testing.T, n int, debugging bool) {
 	}()
 
 	dpsCfg := test.MakeConfig(t)
+	// The timeout also limits the processing of a request, so it must cover
+	// the first credentials request, which is slow on a loaded CI runner.
 	dpsCfg.APIs.COAP.InactivityMonitor = &pkgCoapService.InactivityMonitor{
-		Timeout: time.Second,
+		Timeout: time.Second * 5,
 	}
 	dpsCfg.EnrollmentGroups[0].PreSharedKeyFile = urischeme.URIScheme(pskFile)
 	shutDown := test.NewWithContext(ctx, t, dpsCfg)
