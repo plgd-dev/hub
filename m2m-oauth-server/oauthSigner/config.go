@@ -35,8 +35,10 @@ func (c *PrivateKeyJWTConfig) Validate() error {
 }
 
 type Client struct {
-	ID                  string                 `yaml:"id"`
-	SecretFile          urischeme.URIScheme    `yaml:"secretFile"`
+	ID         string              `yaml:"id"`
+	SecretFile urischeme.URIScheme `yaml:"secretFile"`
+	// Owner of the tokens issued to a client authenticated by secret. For clients with jwtPrivateKey
+	// enabled, the owner is always taken from the validated client assertion and this value is ignored.
 	Owner               string                 `yaml:"owner"`
 	AccessTokenLifetime time.Duration          `yaml:"accessTokenLifetime"`
 	AllowedGrantTypes   []GrantType            `yaml:"allowedGrantTypes"`
