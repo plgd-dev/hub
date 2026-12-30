@@ -28,6 +28,11 @@ import (
 	"github.com/plgd-dev/hub/v2/coap-gateway/service"
 	"github.com/plgd-dev/hub/v2/coap-gateway/test"
 	"github.com/plgd-dev/hub/v2/coap-gateway/uri"
+	"github.com/plgd-dev/hub/v2/grpc-gateway/pb"
+	"github.com/plgd-dev/hub/v2/pkg/fsnotify"
+	"github.com/plgd-dev/hub/v2/pkg/log"
+	kitNetGrpc "github.com/plgd-dev/hub/v2/pkg/net/grpc"
+	grpcClient "github.com/plgd-dev/hub/v2/pkg/net/grpc/client"
 	pkgX509 "github.com/plgd-dev/hub/v2/pkg/security/x509"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/commands"
 	"github.com/plgd-dev/hub/v2/test/config"
@@ -37,6 +42,7 @@ import (
 	"github.com/plgd-dev/kit/v2/codec/json"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace/noop"
 )
 
 type input struct {
@@ -315,7 +321,62 @@ func testPublishResources(t *testing.T, deviceID string, co *coapTcpClient.Conn)
 	for _, tt := range publishResEl {
 		testPostHandler(t, uri.ResourceDirectory, tt, co)
 	}
-	time.Sleep(time.Second) // for publish content of device resources
+	waitForResourcesContent(t, deviceID, TestAResourceHref, TestBResourceHref)
+}
+
+// waitForResourcesContent waits until the resource directory has the content of the published
+// resources, so a following command for them does not race with the first
+// notification of the observation.
+func waitForResourcesContent(t *testing.T, deviceID string, hrefs ...string) {
+	const timeout = time.Second * 10
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	ctx = kitNetGrpc.CtxWithToken(ctx, oauthTest.GetDefaultAccessToken(t))
+	// the resource directory is queried directly, some tests do not run the grpc-gateway
+	fileWatcher, err := fsnotify.NewWatcher(log.Get())
+	require.NoError(t, err)
+	defer func() {
+		_ = fileWatcher.Close()
+	}()
+	conn, err := grpcClient.New(config.MakeGrpcClientConfig(config.RESOURCE_DIRECTORY_HOST), fileWatcher, log.Get(), noop.NewTracerProvider())
+	require.NoError(t, err)
+	defer func() {
+		_ = conn.Close()
+	}()
+	c := pb.NewGrpcGatewayClient(conn.GRPC())
+
+	filter := make([]*pb.ResourceIdFilter, 0, len(hrefs))
+	for _, href := range hrefs {
+		filter = append(filter, &pb.ResourceIdFilter{ResourceId: commands.NewResourceID(deviceID, href)})
+	}
+	hasContent := func() bool {
+		client, errG := c.GetResources(ctx, &pb.GetResourcesRequest{ResourceIdFilter: filter})
+		if errG != nil {
+			return false
+		}
+		withContent := make(map[string]struct{}, len(hrefs))
+		for {
+			res, errR := client.Recv()
+			if errors.Is(errR, io.EOF) {
+				return len(withContent) == len(hrefs)
+			}
+			if errR != nil {
+				return false
+			}
+			if res.GetData().GetContent() != nil {
+				withContent[res.GetData().GetResourceId().GetHref()] = struct{}{}
+			}
+		}
+	}
+	for !hasContent() {
+		select {
+		case <-ctx.Done():
+			// the device of some tests does not provide the content, they continue as before
+			t.Logf("content of resources %v of device %v is not available after %v", hrefs, deviceID, timeout)
+			return
+		case <-time.After(time.Millisecond * 100):
+		}
+	}
 }
 
 func testPrepareDevice(t *testing.T, co *coapTcpClient.Conn) {

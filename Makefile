@@ -167,6 +167,9 @@ scylla: scylla/clean
 
 	yq -i '.api_port=11000' $(WORKING_DIRECTORY)/.tmp/scylla/etc/scylla.yaml
 	yq -i '.prometheus_port=0' $(WORKING_DIRECTORY)/.tmp/scylla/etc/scylla.yaml
+# lightweight transactions of the tests time out with the default limits on loaded CI runners
+	yq -i '.write_request_timeout_in_ms=10000' $(WORKING_DIRECTORY)/.tmp/scylla/etc/scylla.yaml
+	yq -i '.cas_contention_timeout_in_ms=5000' $(WORKING_DIRECTORY)/.tmp/scylla/etc/scylla.yaml
 
 	yq -i 'del(.native_transport_port)' $(WORKING_DIRECTORY)/.tmp/scylla/etc/scylla.yaml
 	yq -i '.native_transport_port_ssl=9142' $(WORKING_DIRECTORY)/.tmp/scylla/etc/scylla.yaml

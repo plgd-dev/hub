@@ -54,12 +54,12 @@ func TestReconnectNATS(t *testing.T) {
 }
 
 func TestReconnectNATSAndGrpcGateway(t *testing.T) {
-	ctx, cancel := context.WithTimeout(context.Background(), TestExchangeTimeout)
-	defer cancel()
-	testService.ClearDB(ctx, t)
+	setupCtx, setupCancel := context.WithTimeout(context.Background(), TestExchangeTimeout)
+	defer setupCancel()
+	testService.ClearDB(setupCtx, t)
 	coapgwCfg := coapgwTest.MakeConfig(t)
 	coapgwCfg.Log.DumpBody = true
-	teardown := testService.SetUpServices(ctx, t, testService.SetUpServicesOAuth|service.SetUpServicesMachine2MachineOAuth|service.SetUpServicesMachine2MachineOAuth|testService.SetUpServicesCertificateAuthority|testService.SetUpServicesId|testService.SetUpServicesResourceAggregate|
+	teardown := testService.SetUpServices(setupCtx, t, testService.SetUpServicesOAuth|service.SetUpServicesMachine2MachineOAuth|service.SetUpServicesMachine2MachineOAuth|testService.SetUpServicesCertificateAuthority|testService.SetUpServicesId|testService.SetUpServicesResourceAggregate|
 		testService.SetUpServicesCoapGateway, testService.WithCOAPGWConfig(coapgwCfg))
 	defer teardown()
 	rdShutdown := rdTest.SetUp(t)
@@ -73,6 +73,10 @@ func TestReconnectNATSAndGrpcGateway(t *testing.T) {
 	}()
 
 	testPrepareDevice(t, co)
+
+	// the reconnect gets a fresh deadline, the preparation of the device waits for the resources content
+	ctx, cancel := context.WithTimeout(context.Background(), TestExchangeTimeout)
+	defer cancel()
 
 	test.NATSSStop(ctx, t)
 	rdShutdown()

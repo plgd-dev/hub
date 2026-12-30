@@ -143,7 +143,8 @@ func TestRequestHandlerSubscribeToDevicesOffline(t *testing.T) {
 	defer tearDown()
 	coapgwCfg := coapgwTest.MakeConfig(t)
 	coapgwCfg.Log.DumpBody = true
-	coapgwCfg.APIs.COAP.Addr = "localhost:45685"
+	// a fixed port outside the ephemeral range, an outgoing connection can hold a port from that range
+	coapgwCfg.APIs.COAP.Addr = "localhost:20021"
 	gwShutdown := coapgwTest.New(t, coapgwCfg)
 	ctx = kitNetGrpc.CtxWithToken(ctx, oauthTest.GetDefaultAccessToken(t))
 
