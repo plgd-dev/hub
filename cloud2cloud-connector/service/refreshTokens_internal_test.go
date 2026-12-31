@@ -32,9 +32,13 @@ func (p *testOriginProvider) Refresh(_ context.Context, refreshToken string) (*o
 type savingDB struct {
 	testDB
 	saved atomic.Pointer[store.LinkedAccount]
+	err   error
 }
 
-func (d *savingDB) UpdateLinkedAccount(_ context.Context, l store.LinkedAccount) error {
+func (d *savingDB) UpdateLinkedAccount(ctx context.Context, l store.LinkedAccount) error {
+	if err := errors.Join(ctx.Err(), d.err); err != nil {
+		return err
+	}
 	d.saved.Store(&l)
 	return nil
 }
@@ -130,4 +134,32 @@ func TestRefreshTokensOfDeletedLinkedAccount(t *testing.T) {
 	_, err := refreshTokens(context.Background(), noop.NewTracerProvider(), newTestLinkedAccount("account", "user"), cloud, nil, s)
 	require.Error(t, err)
 	require.Nil(t, db.saved.Load())
+}
+
+func TestStoreRefreshedTokens(t *testing.T) {
+	account := newTestLinkedAccount("account", "user")
+	newStore := func(db *savingDB) *Store {
+		s := &Store{cache: NewCache(), db: db}
+		s.cache.LoadOrCreateCloud(newTestLinkedCloud("cloud", "creator"))
+		_, _, err := s.cache.LoadOrCreateLinkedAccount(account)
+		require.NoError(t, err)
+		return s
+	}
+	refreshed := account
+	refreshed.Data = account.Data.SetOrigin(oauth2.Token{AccessToken: "new-origin"})
+
+	// the caller is canceled
+	db := &savingDB{}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	require.NoError(t, newStore(db).storeRefreshedTokens(ctx, refreshed))
+	require.NotNil(t, db.saved.Load())
+	require.Equal(t, refreshed.Data, db.saved.Load().Data)
+
+	// the database fails
+	s := newStore(&savingDB{err: errors.New("test")})
+	require.NoError(t, s.storeRefreshedTokens(context.Background(), refreshed))
+	cached, ok := s.LoadLinkedAccount("cloud", "account")
+	require.True(t, ok)
+	require.Equal(t, refreshed.Data, cached.Data)
 }

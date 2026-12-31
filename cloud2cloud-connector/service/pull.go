@@ -393,7 +393,7 @@ func refreshTokens(ctx context.Context, traceProvider trace.TracerProvider, link
 		}
 		linkedAccount.Data = linkedAccount.Data.SetOrigin(*originToken)
 		// stored before the target token is refreshed, which can fail
-		if err = s.UpdateLinkedAccount(ctx, linkedAccount); err != nil {
+		if err = s.storeRefreshedTokens(ctx, linkedAccount); err != nil {
 			return store.LinkedAccount{}, fmt.Errorf("cannot store refreshed origin cloud token: %w", err)
 		}
 	}
@@ -405,7 +405,7 @@ func refreshTokens(ctx context.Context, traceProvider trace.TracerProvider, link
 	}
 	if targetRefreshed {
 		linkedAccount.Data = linkedAccount.Data.SetTarget(targetToken)
-		if err = s.UpdateLinkedAccount(ctx, linkedAccount); err != nil {
+		if err = s.storeRefreshedTokens(ctx, linkedAccount); err != nil {
 			return store.LinkedAccount{}, fmt.Errorf("cannot store refreshed target cloud token: %w", err)
 		}
 	}

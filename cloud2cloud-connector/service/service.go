@@ -241,6 +241,7 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 
 	validator, err := validator.New(ctx, toValidator(config.APIs.HTTP.Authorization.Config), fileWatcher, logger, tracerProvider)
 	if err != nil {
+		cleanUp.Execute()
 		return nil, fmt.Errorf("cannot create validator: %w", err)
 	}
 	listener.AddCloseFunc(validator.Close)

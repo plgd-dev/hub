@@ -68,10 +68,10 @@ func cancelLinkedAccountSubscription(ctx context.Context, traceProvider trace.Tr
 	wg.Wait()
 }
 
-// deletePendingCommandsSubscriptions stops processing of the pending commands with the tokens of the deleted account.
-func (rh *RequestHandler) deletePendingCommandsSubscriptions(linkedAccountID string) {
-	if err := rh.subManager.devicesSubscription.DeleteLinkedAccount(linkedAccountID); err != nil {
-		log.Errorf("cannot delete pending commands subscriptions of linked account %v: %w", linkedAccountID, err)
+// deletePendingCommandsSubscriptions stops processing of the pending commands with the tokens of the deleted accounts.
+func (rh *RequestHandler) deletePendingCommandsSubscriptions(linkedAccountIDs ...string) {
+	if err := rh.subManager.devicesSubscription.DeleteLinkedAccounts(linkedAccountIDs...); err != nil {
+		log.Errorf("cannot delete pending commands subscriptions of linked accounts %v: %w", linkedAccountIDs, err)
 	}
 }
 

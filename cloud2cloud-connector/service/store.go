@@ -3,10 +3,13 @@ package service
 import (
 	"context"
 	"errors"
+	"time"
 
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
 	"github.com/plgd-dev/hub/v2/pkg/log"
 )
+
+const storeRefreshedTokensTimeout = 10 * time.Second
 
 type Store struct {
 	cache *Cache
@@ -116,6 +119,20 @@ func (s *Store) UpdateLinkedAccount(ctx context.Context, linkedAccount store.Lin
 		return err
 	}
 	return s.cache.UpdateLinkedAccount(linkedAccount)
+}
+
+// storeRefreshedTokens stores the linked account with refreshed tokens. The previous refresh token cannot be used
+// again, so the tokens are stored also when the caller is canceled, and they are used even if the database fails.
+func (s *Store) storeRefreshedTokens(ctx context.Context, linkedAccount store.LinkedAccount) error {
+	if err := s.cache.UpdateLinkedAccount(linkedAccount); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeRefreshedTokensTimeout)
+	defer cancel()
+	if err := s.db.UpdateLinkedAccount(ctx, linkedAccount); err != nil {
+		log.Errorf("cannot store refreshed tokens of linked account %v to the database: %w", linkedAccount.ID, err)
+	}
+	return nil
 }
 
 func (s *Store) LoadOrCreateSubscription(sub Subscription) (SubscriptionData, bool, error) {

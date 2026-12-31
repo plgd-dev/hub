@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,7 +23,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 )
 
-const NOT_SUPPORTED_ERR = "not supported"
+var errNotSupported = errors.New("not supported")
 
 type deviceSubscriptionHandlers struct {
 	onResourceUpdatePending   func(ctx context.Context, val *raEvents.ResourceUpdatePending) error
@@ -44,15 +45,15 @@ func (h deviceSubscriptionHandlers) RetrieveResource(ctx context.Context, event 
 }
 
 func (h deviceSubscriptionHandlers) DeleteResource(context.Context, *raEvents.ResourceDeletePending) error {
-	return errors.New(NOT_SUPPORTED_ERR)
+	return errNotSupported
 }
 
 func (h deviceSubscriptionHandlers) CreateResource(context.Context, *raEvents.ResourceCreatePending) error {
-	return errors.New(NOT_SUPPORTED_ERR)
+	return errNotSupported
 }
 
 func (h deviceSubscriptionHandlers) UpdateDeviceMetadata(context.Context, *raEvents.DeviceMetadataUpdatePending) error {
-	return errors.New(NOT_SUPPORTED_ERR)
+	return errNotSupported
 }
 
 func (h deviceSubscriptionHandlers) OnDeviceSubscriberReconnectError(err error) {
@@ -175,17 +176,66 @@ func (c *DevicesSubscription) loadLinkedAccount(d *deviceSubscription) (store.Li
 	return linkedAccount, nil
 }
 
+// withLinkedAccount calls process with the current linked account. The context is canceled when the subscription is
+// closed.
+func (c *DevicesSubscription) withLinkedAccount(ctx context.Context, d *deviceSubscription, process func(ctx context.Context, linkedAccount store.LinkedAccount) error) error {
+	linkedAccount, err := c.loadLinkedAccount(d)
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stop := context.AfterFunc(d.ctx, cancel)
+	defer stop()
+	return process(ctx, linkedAccount)
+}
+
+// newOperations returns the handlers of the pending commands. The function redeliver is called when a pending command
+// or loading of the pending commands failed and all pending commands must be delivered again.
+func (c *DevicesSubscription) newOperations(d *deviceSubscription, redeliver func()) deviceSubscriptionHandlers {
+	return deviceSubscriptionHandlers{
+		onResourceUpdatePending: func(ctx context.Context, val *raEvents.ResourceUpdatePending) error {
+			return c.withLinkedAccount(ctx, d, func(ctx context.Context, linkedAccount store.LinkedAccount) error {
+				return updateResource(ctx, c.tracerProvider, c.raClient, val, linkedAccount, d.linkedCloud)
+			})
+		},
+		onResourceRetrievePending: func(ctx context.Context, val *raEvents.ResourceRetrievePending) error {
+			return c.withLinkedAccount(ctx, d, func(ctx context.Context, linkedAccount store.LinkedAccount) error {
+				return retrieveResource(ctx, c.tracerProvider, c.raClient, val, linkedAccount, d.linkedCloud)
+			})
+		},
+		onError: func(err error) {
+			if d.ctx.Err() != nil {
+				// the subscription is being closed
+				return
+			}
+			log.Errorf("cannot process pending commands of device %v: %w", d.deviceID, err)
+			if !errors.Is(err, errNotSupported) {
+				redeliver()
+			}
+		},
+		getContext: func() (context.Context, context.CancelFunc) {
+			// without a token the request is refused
+			var token string
+			if linkedAccount, err := c.loadLinkedAccount(d); err == nil {
+				token = linkedAccount.Data.Origin().AccessToken.String()
+			}
+			return kitNetGrpc.CtxWithToken(d.ctx, token), func() {
+				// no-op
+			}
+		},
+	}
+}
+
 func (c *DevicesSubscription) newDeviceSubscriber(ctx context.Context, d *deviceSubscription) (io.Closer, error) {
-	deviceSubscriber, err := grpcClient.NewDeviceSubscriber(func() (context.Context, context.CancelFunc) {
-		// without a token the request is refused
-		var token string
-		if linkedAccount, errL := c.loadLinkedAccount(d); errL == nil {
-			token = linkedAccount.Data.Origin().AccessToken.String()
-		}
-		return kitNetGrpc.CtxWithToken(d.ctx, token), func() {
-			// no-op
-		}
-	}, d.userID, d.deviceID, func() func() (when time.Time, err error) {
+	var deviceSubscriber *grpcClient.DeviceSubscriber
+	var operations deviceSubscriptionHandlers
+	operations = c.newOperations(d, func() {
+		// The handlers remember the delivered commands and skip them when the subscriber retries, so a failed command is
+		// delivered again only to new handlers. The subscriber uses them after its next retry.
+		deviceSubscriber.SubscribeToPendingCommands(d.ctx, grpcClient.NewDeviceSubscriptionHandlers(operations))
+	})
+	deviceSubscriber, err := grpcClient.NewDeviceSubscriber(operations.GetContext, d.userID, d.deviceID, func() func() (when time.Time, err error) {
 		var count uint64
 		delayFn := pkgTime.GetRandomDelayGenerator(c.reconnectInterval / 4)
 		return func() (when time.Time, err error) {
@@ -198,31 +248,7 @@ func (c *DevicesSubscription) newDeviceSubscriber(ctx context.Context, d *device
 	if err != nil {
 		return nil, err
 	}
-	h := grpcClient.NewDeviceSubscriptionHandlers(deviceSubscriptionHandlers{
-		onResourceUpdatePending: func(ctx context.Context, val *raEvents.ResourceUpdatePending) error {
-			linkedAccount, err := c.loadLinkedAccount(d)
-			if err != nil {
-				return err
-			}
-			return updateResource(ctx, c.tracerProvider, c.raClient, val, linkedAccount, d.linkedCloud)
-		},
-		onResourceRetrievePending: func(ctx context.Context, val *raEvents.ResourceRetrievePending) error {
-			linkedAccount, err := c.loadLinkedAccount(d)
-			if err != nil {
-				return err
-			}
-			return retrieveResource(ctx, c.tracerProvider, c.raClient, val, linkedAccount, d.linkedCloud)
-		},
-		onError: func(err error) {
-			if d.ctx.Err() != nil {
-				// the subscription is being closed
-				return
-			}
-			// the subscriber stays subscribed and retries with the current tokens
-			log.Errorf("cannot get pending commands of device %v: %w", d.deviceID, err)
-		},
-	})
-	deviceSubscriber.SubscribeToPendingCommands(ctx, h)
+	deviceSubscriber.SubscribeToPendingCommands(ctx, grpcClient.NewDeviceSubscriptionHandlers(operations))
 	return deviceSubscriber, nil
 }
 
@@ -256,7 +282,7 @@ func (c *DevicesSubscription) Add(ctx context.Context, deviceID string, linkedAc
 	c.mutex.Unlock()
 
 	// The caller can hold a linked account that was deleted meanwhile. The account is checked after the subscription
-	// is stored: if it is deleted later, DeleteLinkedAccount finds the subscription.
+	// is stored: if it is deleted later, DeleteLinkedAccounts finds the subscription.
 	_, err := c.loadLinkedAccount(d)
 	var s io.Closer
 	if err == nil {
@@ -282,23 +308,30 @@ func (c *DevicesSubscription) Delete(userID, deviceID string) error {
 	return d.Close()
 }
 
-// DeleteLinkedAccount closes all subscriptions created by the linked account. The linked account must be removed from
-// the store before, otherwise its subscriptions can be created again.
-func (c *DevicesSubscription) DeleteLinkedAccount(linkedAccountID string) error {
+// DeleteLinkedAccounts closes all subscriptions created by the linked accounts. The linked accounts must be removed
+// from the store before, otherwise their subscriptions can be created again.
+func (c *DevicesSubscription) DeleteLinkedAccounts(linkedAccountIDs ...string) error {
 	var subs []*deviceSubscription
 	c.mutex.Lock()
 	for key, d := range c.data {
-		if d.linkedAccountID == linkedAccountID {
+		if slices.Contains(linkedAccountIDs, d.linkedAccountID) {
 			subs = append(subs, d)
 			delete(c.data, key)
 		}
 	}
 	c.mutex.Unlock()
-	var errs []error
-	for _, d := range subs {
-		if err := d.Close(); err != nil {
-			errs = append(errs, fmt.Errorf("cannot close device %v pending subscription: %w", d.deviceID, err))
-		}
+	// closing can wait for the response of the event bus
+	errs := make([]error, len(subs))
+	var wg sync.WaitGroup
+	for i, d := range subs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := d.Close(); err != nil {
+				errs[i] = fmt.Errorf("cannot close device %v pending subscription: %w", d.deviceID, err)
+			}
+		}()
 	}
+	wg.Wait()
 	return errors.Join(errs...)
 }

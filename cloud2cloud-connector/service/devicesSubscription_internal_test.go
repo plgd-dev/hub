@@ -3,13 +3,21 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
+	kitNetGrpc "github.com/plgd-dev/hub/v2/pkg/net/grpc"
+	"github.com/plgd-dev/hub/v2/resource-aggregate/commands"
+	raEvents "github.com/plgd-dev/hub/v2/resource-aggregate/events"
+	raService "github.com/plgd-dev/hub/v2/resource-aggregate/service"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace/noop"
+	"google.golang.org/grpc"
 )
 
 const (
@@ -118,7 +126,7 @@ func TestDevicesSubscriptionDeletedDuringAdd(t *testing.T) {
 	s := &testSubscriber{}
 	c.newSubscriber = func(_ context.Context, d *deviceSubscription) (io.Closer, error) {
 		s.d = d
-		require.NoError(t, c.DeleteLinkedAccount(d.linkedAccountID))
+		require.NoError(t, c.DeleteLinkedAccounts(d.linkedAccountID))
 		return s, nil
 	}
 	require.NoError(t, c.Add(context.Background(), testDeviceID1, newTestLinkedAccount("victimAccount", "victim"), cloud))
@@ -151,19 +159,86 @@ func TestDevicesSubscriptionAddFails(t *testing.T) {
 	require.NoError(t, c.Delete("victim", testDeviceID1))
 }
 
-func TestDevicesSubscriptionUsesRefreshedTokens(t *testing.T) {
+// confirmRAClient keeps the tokens used to confirm updates.
+type confirmRAClient struct {
+	raService.ResourceAggregateClient
+	tokens []string
+}
+
+func (c *confirmRAClient) ConfirmResourceUpdate(ctx context.Context, _ *commands.ConfirmResourceUpdateRequest, _ ...grpc.CallOption) (*commands.ConfirmResourceUpdateResponse, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	token, err := kitNetGrpc.TokenFromOutgoingMD(ctx)
+	if err != nil {
+		return nil, err
+	}
+	c.tokens = append(c.tokens, token)
+	return &commands.ConfirmResourceUpdateResponse{}, nil
+}
+
+func TestDevicesSubscriptionOperations(t *testing.T) {
 	rh := newTestRequestHandler(t)
 	c := rh.subManager.devicesSubscription
+	raClient := &confirmRAClient{}
+	c.raClient = raClient
+	c.tracerProvider = noop.NewTracerProvider()
 	victim, _, _ := addTestDevices(t, rh)
+	d := victim.d
 
+	var targetTokens []string
+	var onRequest func()
+	target := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		targetTokens = append(targetTokens, r.Header.Get(AuthorizationHeader))
+		if onRequest != nil {
+			onRequest()
+		}
+	}))
+	defer target.Close()
+	d.linkedCloud.Endpoint.URL = target.URL
+
+	redelivered := 0
+	ops := c.newOperations(d, func() { redelivered++ })
+	event := &raEvents.ResourceUpdatePending{ResourceId: commands.NewResourceID(testDeviceID1, "/light"), Content: &commands.Content{}}
+	ctxToken := func() string {
+		ctx, cancel := ops.GetContext()
+		defer cancel()
+		token, err := kitNetGrpc.TokenFromOutgoingMD(ctx)
+		require.NoError(t, err)
+		return token
+	}
+	require.NoError(t, ops.UpdateResource(context.Background(), event))
+	require.Equal(t, testOriginAccessToken, ctxToken())
+
+	// refreshed tokens are used by the existing subscription
 	account, ok := rh.store.LoadLinkedAccount("cloud", "victimAccount")
 	require.True(t, ok)
-	origin := account.Data.Origin()
-	origin.AccessToken = "refreshed"
-	account.Data = account.Data.SetOrigin(origin)
+	origin, targetToken := account.Data.Origin(), account.Data.Target()
+	origin.AccessToken, targetToken.AccessToken = "new-origin", "new-target"
+	account.Data = account.Data.SetOrigin(origin).SetTarget(targetToken)
 	require.NoError(t, rh.store.UpdateLinkedAccount(context.Background(), account))
+	require.NoError(t, ops.UpdateResource(context.Background(), event))
+	require.Equal(t, "new-origin", ctxToken())
+	require.Equal(t, []string{testOriginAccessToken, "new-origin"}, raClient.tokens)
+	require.Equal(t, []string{AuthorizationBearerPrefix + testTargetAccessToken, AuthorizationBearerPrefix + "new-target"}, targetTokens)
 
-	current, err := c.loadLinkedAccount(victim.d)
-	require.NoError(t, err)
-	require.Equal(t, "refreshed", current.Data.Origin().AccessToken.String())
+	// a failed command is delivered again, a command which is not supported is not
+	ops.OnDeviceSubscriberReconnectError(errors.New("test"))
+	require.Equal(t, 1, redelivered)
+	ops.OnDeviceSubscriberReconnectError(fmt.Errorf("test: %w", ops.CreateResource(context.Background(), nil)))
+	require.Equal(t, 1, redelivered)
+
+	// a command in progress is not confirmed after the subscription is closed
+	onRequest = func() {
+		_, err := rh.store.PullOutLinkedAccount(context.Background(), "cloud", "victimAccount")
+		assert.NoError(t, err)
+		assert.NoError(t, c.DeleteLinkedAccounts("victimAccount"))
+	}
+	require.Error(t, ops.UpdateResource(context.Background(), event))
+	require.Len(t, raClient.tokens, 2)
+	// and new commands are not sent
+	require.Error(t, ops.UpdateResource(context.Background(), event))
+	require.Len(t, targetTokens, 3)
+	ops.OnDeviceSubscriberReconnectError(errors.New("test"))
+	require.Equal(t, 1, redelivered)
 }
