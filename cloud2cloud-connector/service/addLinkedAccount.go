@@ -13,6 +13,7 @@ import (
 	"github.com/gorilla/mux"
 	cache "github.com/plgd-dev/go-coap/v3/pkg/cache"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
+	"github.com/plgd-dev/hub/v2/pkg/security/oauth2/oauth"
 )
 
 type LinkedCloudHandler struct {
@@ -78,6 +79,16 @@ func (rh *RequestHandler) startLinkingURL(key string) (string, error) {
 	return u.String(), nil
 }
 
+// targetOAuthConfig returns the OAuth configuration of the linked cloud. The redirect URL in the request for
+// the token must be the same as in the request for the authorization code.
+func (rh *RequestHandler) targetOAuthConfig(linkedCloud store.LinkedCloud) oauth.Config {
+	cfg := linkedCloud.OAuth
+	if cfg.RedirectURL == "" {
+		cfg.RedirectURL = rh.provider.Config.RedirectURL
+	}
+	return cfg
+}
+
 // handleOAuth redirects the browser to the login to the origin cloud or to the target cloud.
 func (rh *RequestHandler) handleOAuth(w http.ResponseWriter, r *http.Request, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud) (int, error) {
 	if linkedAccount.Data.HasOrigin() && linkedAccount.Data.HasTarget() {
@@ -85,10 +96,7 @@ func (rh *RequestHandler) handleOAuth(w http.ResponseWriter, r *http.Request, li
 	}
 	oauthCfg := rh.provider.Config.Config
 	if linkedAccount.Data.HasOrigin() {
-		oauthCfg = linkedCloud.OAuth
-		if oauthCfg.RedirectURL == "" {
-			oauthCfg.RedirectURL = rh.provider.Config.RedirectURL
-		}
+		oauthCfg = rh.targetOAuthConfig(linkedCloud)
 	}
 	browserBinding, err := generateRandomString(32)
 	if err != nil {

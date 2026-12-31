@@ -9,10 +9,12 @@ import (
 	"testing"
 	"time"
 
+	"github.com/golang-jwt/jwt/v5"
 	"github.com/plgd-dev/go-coap/v3/pkg/cache"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
 	"github.com/plgd-dev/hub/v2/pkg/security/oauth2"
 	"github.com/plgd-dev/hub/v2/pkg/security/oauth2/oauth"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -125,8 +127,10 @@ func TestOAuthCallbackRequiresBrowser(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var exchanged atomic.Bool
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				exchanged.Store(true)
+				// the same redirect URL as in the request for the authorization code
+				assert.Equal(t, testRedirectURL, r.FormValue("redirect_uri"))
 				w.WriteHeader(http.StatusBadRequest)
 			}))
 			defer srv.Close()
@@ -145,7 +149,9 @@ func TestOAuthCallbackRequiresBrowser(t *testing.T) {
 				require.Empty(t, w.Header().Values("Set-Cookie"))
 			}
 			// the state can be used only once
-			require.Equal(t, http.StatusBadRequest, callOAuthCallback(rh, query, own).Code)
+			w = callOAuthCallback(rh, query, own)
+			require.Equal(t, http.StatusBadRequest, w.Code)
+			require.Contains(t, w.Body.String(), "invalid/expired OAuth state")
 		})
 	}
 }
@@ -174,6 +180,27 @@ func TestAddLinkedAccountStartsLoginInBrowser(t *testing.T) {
 	require.Equal(t, http.StatusBadRequest, callOAuthCallback(rh, startURL.Query(), nil).Code)
 	// the state does not start the logins
 	require.Equal(t, http.StatusBadRequest, callOAuthCallback(rh, url.Values{linkingKey: {state}}, cookies).Code)
+}
+
+func TestSetOriginToken(t *testing.T) {
+	rh := newTestLinkingRequestHandler(t)
+	token := func(owner string) oauth2.Token {
+		signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{testOwnerClaim: owner}).SignedString([]byte(testOwnerTokenSecret))
+		require.NoError(t, err)
+		return oauth2.Token{AccessToken: oauth2.AccessToken(signed), Expiry: time.Now().Add(time.Hour)}
+	}
+	data := ProvisionCacheData{linkedAccount: store.LinkedAccount{UserID: "attacker"}}
+
+	// another user opened the URL which starts the logins
+	got, err := rh.setOriginToken(data, token("victim"))
+	require.Error(t, err)
+	require.False(t, got.linkedAccount.Data.HasOrigin())
+	_, err = rh.setOriginToken(data, oauth2.Token{AccessToken: "invalid"})
+	require.Error(t, err)
+
+	got, err = rh.setOriginToken(data, token("attacker"))
+	require.NoError(t, err)
+	require.True(t, got.linkedAccount.Data.HasOrigin())
 }
 
 func TestLinkingKeyIsNotState(t *testing.T) {
