@@ -5,7 +5,7 @@ package deviceprovisioningservice.pb;
 option go_package = "github.com/plgd-dev/hub/v2/device-provisioning-service/pb;pb";
 
 message X509Configuration {
-  // chain certficates authorities: ..<-intermediateCA1<-intermediateCA<-RootCA which is used to match enrollment group. Supported formats: </path/to/cert.pem>,<data:;base64,{PEM in BASE64}>
+  // chain certficates authorities: ..<-intermediateCA1<-intermediateCA<-RootCA which is used to match enrollment group. Supported formats: <data:;base64,{PEM in BASE64}>, </path/to/cert.pem> (file paths only in the service configuration file, not through the API)
   string certificate_chain = 1; // @gotags: bson:"certificateChain"
   // the certificate name must be one from certificate_chain, it is used to match enrollment group. If empty, the first certificate from certificate_chain is used
   string lead_certificate_name = 2; // @gotags: bson:"leadCertificateName"
@@ -29,7 +29,7 @@ message EnrollmentGroup {
   AttestationMechanism attestation_mechanism = 3; // @gotags: bson:"attestationMechanism"
   // Hub configuration to configure device.
   repeated string hub_ids = 7; // @gotags: bson:"hubIds"
-  // Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: </path/to/psk>,<data:;base64,{PSK in BASE64}>
+  // Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: <data:;base64,{PSK in BASE64}>, </path/to/psk> (file paths only in the service configuration file, not through the API)
   string pre_shared_key = 5; // @gotags: bson:"preSharedKey"
   // name of enrollment group
   string name = 6; // @gotags: bson:"name"
@@ -42,7 +42,7 @@ message CreateEnrollmentGroupRequest {
   AttestationMechanism attestation_mechanism = 2;
   // Hub configuration to configure device.
   repeated string hub_ids = 6;
-  // Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: </path/to/psk>,<data:;base64,{PSK in BASE64}>
+  // Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: <data:;base64,{PSK in BASE64}>, </path/to/psk> (file paths only in the service configuration file, not through the API)
   string pre_shared_key = 4;
   // name of enrollment group
   string name = 5;
@@ -64,7 +64,7 @@ message UpdateEnrollmentGroup {
   AttestationMechanism attestation_mechanism = 2;
   // Hub configuration to configure device.
   repeated string hub_ids = 6;
-  // Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: </path/to/psk>,<data:;base64,{PSK in BASE64}>
+  // Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: <data:;base64,{PSK in BASE64}>, </path/to/psk> (file paths only in the service configuration file, not through the API)
   string pre_shared_key = 4;
   // name of enrollment group
   string name = 5; // @gotags: bson:"name"

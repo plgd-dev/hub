@@ -6,11 +6,11 @@ option go_package = "github.com/plgd-dev/hub/v2/device-provisioning-service/pb;p
 
 
 message TlsConfig{
-  // the root certificates. Supported formats: </path/to/cert.pem>,<data:;base64,{PEM in BASE64}>
+  // the root certificates. Supported formats: <data:;base64,{PEM in BASE64}>, </path/to/cert.pem> (file paths only in the service configuration file, not through the API)
   repeated string ca_pool = 1; // @gotags: bson:"ca_pool"
-  // private key. Supported formats: </path/to/cert.pem>,<data:;base64,{PEM in BASE64}>
+  // private key. Supported formats: <data:;base64,{PEM in BASE64}>, </path/to/cert.pem> (file paths only in the service configuration file, not through the API)
   string key = 2; // @gotags: bson:"key"
-  // certificate. Supported formats: </path/to/cert.pem>,<data:;base64,{PEM in BASE64}>
+  // certificate. Supported formats: <data:;base64,{PEM in BASE64}>, </path/to/cert.pem> (file paths only in the service configuration file, not through the API)
   string cert = 3; // @gotags: bson:"cert"
   // use system certification pool
   bool use_system_ca_pool= 4; // @gotags: bson:"useSystemCaPool"
@@ -70,7 +70,7 @@ message AuthorizationProviderConfig {
   repeated string scopes = 4; // @gotags: bson:"scopes"
   // audience will be set in token
   string audience = 5; // @gotags: bson:"audience"
-  // client secret. Supported formats: </path/to/clientSecret>,<data:;base64,{ClientSecret in BASE64}>
+  // client secret. Supported formats: <data:;base64,{ClientSecret in BASE64}>, </path/to/clientSecret> (file paths only in the service configuration file, not through the API)
   string client_secret = 6; // @gotags: bson:"clientSecret"
   // http configuration
   HttpConfig http = 7; // @gotags: bson:"http"

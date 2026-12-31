@@ -362,6 +362,10 @@ ENV HTTP_DEVICE_PROVISIONING_SERVICE_PORT=9093
 ENV DEVICE_PROVIDER=plgd
 ENV DEVICE_OAUTH_SCOPES="offline_access"
 ENV OWNER_CLAIM="sub"
+# events URLs of cloud2cloud-gateway subscriptions: allow http and networks (comma-separated CIDRs or IPs)
+# that are rejected by default, e.g. "127.0.0.0/8,10.0.0.0/8" for linked clouds in a private network
+ENV CLOUD2CLOUD_GATEWAY_EVENTS_ALLOW_HTTP=false
+ENV CLOUD2CLOUD_GATEWAY_EVENTS_ALLOWED_NETWORKS=""
 ENV MOCK_OAUTH_SERVER_ACCESS_TOKEN_LIFETIME="0s"
 
 ENTRYPOINT ["/usr/local/bin/run.sh"]

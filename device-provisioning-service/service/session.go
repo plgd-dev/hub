@@ -42,7 +42,11 @@ func toManufacturerCertificateID(publicKey any) (string, error) {
 }
 
 // newSession creates and initializes a session
-func newSession(server *Service, coapConn mux.Conn, chains [][]*x509.Certificate) *Session {
+func newSession(server *Service, coapConn mux.Conn, peer *VerifiedPeer) *Session {
+	var chains [][]*x509.Certificate
+	if peer != nil {
+		chains = peer.Chains
+	}
 	// enrollmentGroup can be nil - any request to from this session ends with error and enrollmentGroup is nil
 	var enrollmentGroup *EnrollmentGroup
 	var manufacturerCertificateID string
@@ -53,7 +57,7 @@ func newSession(server *Service, coapConn mux.Conn, chains [][]*x509.Certificate
 	} else {
 		ctx, cancel := context.WithTimeout(coapConn.Context(), server.config.APIs.COAP.InactivityMonitor.Timeout)
 		defer cancel()
-		group, ok, err1 := server.enrollmentGroupsCache.GetEnrollmentGroup(ctx, chains)
+		group, ok, err1 := server.enrollmentGroupsCache.GetEnrollmentGroup(ctx, peer)
 		switch {
 		case err1 != nil:
 			err = fmt.Errorf("unable to find enrollment group for the manufacturer certificate %v: %w", chains[0][0].Subject.CommonName, err1)
@@ -164,7 +168,7 @@ func (s *Session) getGroupAndLinkedHubs(ctx context.Context) ([]*LinkedHub, *Enr
 	}
 	linkedHub, err := s.server.linkedHubCache.GetHubs(ctx, s.enrollmentGroup)
 	if err != nil {
-		return nil, s.enrollmentGroup, fmt.Errorf("cannot get linked hub for enrollment group for %v: %w", s.enrollmentGroup, err)
+		return nil, s.enrollmentGroup, fmt.Errorf("cannot get linked hub for enrollment group %v: %w", s.enrollmentGroup.GetId(), err)
 	}
 	return linkedHub, s.enrollmentGroup, err
 }

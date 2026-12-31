@@ -32,9 +32,10 @@ type ResourceUpdater struct {
 	raConn   *grpcClient.Client
 	raClient raService.ResourceAggregateClient
 	logger   log.Logger
+	jq       jq.Config
 }
 
-func NewResourceUpdater(ctx context.Context, raConfig grpcClient.Config, storage store.Store, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) (*ResourceUpdater, error) {
+func NewResourceUpdater(ctx context.Context, raConfig grpcClient.Config, jqConfig jq.Config, storage store.Store, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) (*ResourceUpdater, error) {
 	raConn, err := grpcClient.New(raConfig, fileWatcher, logger, tracerProvider)
 	if err != nil {
 		return nil, fmt.Errorf("cannot connect to resource aggregate: %w", err)
@@ -46,6 +47,7 @@ func NewResourceUpdater(ctx context.Context, raConfig grpcClient.Config, storage
 		raConn:   raConn,
 		raClient: raService.NewResourceAggregateClient(raConn.GRPC()),
 		logger:   logger,
+		jq:       jqConfig,
 	}
 	return ru, nil
 }
@@ -64,7 +66,7 @@ func (h *ResourceUpdater) getConditions(ctx context.Context, owner, deviceID, re
 			return fmt.Errorf("cannot get condition: %w", errG)
 		}
 		if !eval(c) {
-			h.logger.Debugf("condition(%v) skipped", c)
+			h.logger.Debugf("condition(id:%v) skipped", c.GetId())
 			return nil
 		}
 		conditions = append(conditions, c.Clone())
@@ -123,11 +125,11 @@ func (h *ResourceUpdater) getConfigurationsByConditions(ctx context.Context, own
 	for _, c := range conditions {
 		confID := c.GetConfigurationId()
 		if confID == "" {
-			h.logger.Warnf("invalid condition(%v)", c)
+			h.logger.Warnf("invalid condition(id:%v): configuration id is not set", c.GetId())
 			continue
 		}
 		if c.GetApiAccessToken() == "" {
-			h.logger.Warnf("skipping condition(%v) with no token", c)
+			h.logger.Warnf("skipping condition(id:%v) with no token", c.GetId())
 			continue
 		}
 		confConditions := confsToConditions[confID]
@@ -456,6 +458,36 @@ func decodeContent(content *commands.Content) (interface{}, error) {
 	return nil, fmt.Errorf("cannot decode content: %w", err)
 }
 
+var errEventTimeLimitExceeded = errors.New("time limit for evaluation of jq expressions of the event exceeded")
+
+// isUndecided returns true if the evaluation of a jq expression was stopped by a time limit or the content cannot be
+// used as its input, so the condition is neither matched nor rejected.
+func isUndecided(err error) bool {
+	// a canceled evaluation (e.g. at shutdown) is not decided either
+	return errors.Is(err, errEventTimeLimitExceeded) || errors.Is(err, context.DeadlineExceeded) ||
+		errors.Is(err, context.Canceled) || errors.Is(err, jq.ErrInvalidInput)
+}
+
+// evalJQCondition evaluates the jq expression with the configured timeout, limited by the remaining budget, and
+// subtracts the time of the evaluation from the budget.
+func (h *ResourceUpdater) evalJQCondition(ctx context.Context, jqe string, v any, budget *time.Duration) (bool, error) {
+	if *budget <= 0 {
+		return false, errEventTimeLimitExceeded
+	}
+	timeout := min(h.jq.GetTimeout(), *budget)
+	start := time.Now()
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	ok, err := jq.EvalJQCondition(ctx, jqe, v)
+	if timeout == *budget && errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		// the evaluation was stopped by the deadline of the remaining budget: it is spent
+		*budget = 0
+	} else {
+		*budget -= time.Since(start)
+	}
+	return ok, err
+}
+
 func (h *ResourceUpdater) applyConfigurationsByConditions(ctx context.Context, rc *events.ResourceChanged) error {
 	owner := rc.GetAuditContext().GetOwner()
 	if owner == "" {
@@ -467,14 +499,24 @@ func (h *ResourceUpdater) applyConfigurationsByConditions(ctx context.Context, r
 		return err
 	}
 
+	// the total time of evaluation of jq expressions for the event is limited
+	budget := h.jq.GetEventTimeout()
+	// configurations with a condition that was not decided (e.g. within the time limits or for content which cannot be
+	// its input); the matched conditions of such a configuration could miss the token that works, so the configuration
+	// is not applied for the event
+	undecided := make(map[string]struct{})
 	eval := func(condition *pb.Condition) bool {
 		jqe := condition.GetJqExpressionFilter()
 		if jqe == "" {
 			return true
 		}
-		ok, errE := jq.EvalJQCondition(jqe, rcData)
+		ok, errE := h.evalJQCondition(ctx, jqe, rcData, &budget)
 		if errE != nil {
-			h.logger.Error(errE)
+			h.logger.Errorf("cannot evaluate jq expression of condition(%v): %w", condition.GetId(), errE)
+			// a condition without a token does not provide a token to the configuration
+			if isUndecided(errE) && condition.GetApiAccessToken() != "" {
+				undecided[condition.GetConfigurationId()] = struct{}{}
+			}
 			return false
 		}
 		return ok
@@ -495,6 +537,10 @@ func (h *ResourceUpdater) applyConfigurationsByConditions(ctx context.Context, r
 	// apply configurations to resources
 	var errs []error
 	for _, c := range confsWithConditions {
+		if _, ok := undecided[c.configuration.GetId()]; ok {
+			h.logger.Warnf("configuration(id:%v) for device %s is not applied: a condition was not decided", c.configuration.GetId(), deviceID)
+			continue
+		}
 		if len(c.configuration.GetResources()) == 0 {
 			h.logger.Debugf("no resources found for configuration(id:%v) for device %s", c.configuration.GetId(), deviceID)
 			continue
@@ -565,26 +611,37 @@ func (h *ResourceUpdater) handleResourceUpdated(ctx context.Context, ev eventbus
 	return nil
 }
 
+func (h *ResourceUpdater) handleEvent(ctx context.Context, ev eventbus.EventUnmarshaler) (err error) {
+	// the handler runs in the goroutine of the event bus client, a panic must not crash the service
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("panic: %v", r)
+		}
+	}()
+	if ev.EventType() == (&events.ResourceChanged{}).EventType() {
+		if err := h.handleResourceChanged(ctx, ev); err != nil {
+			return fmt.Errorf("cannot handle resource changed event: %w", err)
+		}
+		return nil
+	}
+	if ev.EventType() == (&events.ResourceUpdated{}).EventType() {
+		if err := h.handleResourceUpdated(ctx, ev); err != nil {
+			return fmt.Errorf("cannot handle resource updated event: %w", err)
+		}
+		return nil
+	}
+	return fmt.Errorf("unexpected event type: %v", ev.EventType())
+}
+
 func (h *ResourceUpdater) Handle(ctx context.Context, iter eventbus.Iter) error {
 	for {
 		ev, ok := iter.Next(ctx)
 		if !ok {
 			return iter.Err()
 		}
-		if ev.EventType() == (&events.ResourceChanged{}).EventType() {
-			if err := h.handleResourceChanged(ctx, ev); err != nil {
-				h.logger.Errorf("cannot handle resource changed event: %w", err)
-			}
-			continue
+		if err := h.handleEvent(ctx, ev); err != nil {
+			h.logger.Errorf("%w", err)
 		}
-		if ev.EventType() == (&events.ResourceUpdated{}).EventType() {
-			if err := h.handleResourceUpdated(ctx, ev); err != nil {
-				h.logger.Errorf("cannot handle resource updated event: %w", err)
-			}
-			continue
-		}
-
-		h.logger.Errorf("unexpected event type: %v", ev.EventType())
 	}
 }
 

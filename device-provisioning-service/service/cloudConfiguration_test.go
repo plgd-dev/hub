@@ -132,6 +132,8 @@ func TestInvalidateEnrollmentGroupHubCache(t *testing.T) {
 	hub.Id = "00000000-0000-0000-0000-000000012345"
 	hub.HubId = hub.GetId()
 	hub.Gateways[0] = "invalidateEnrollmentGroup"
+	// the hub is not defined in the configuration file, so it must not reference files
+	test.HubFilesToDataURIs(hub)
 	err = store.CreateHub(ctx, hub.GetOwner(), hub)
 	require.NoError(t, err)
 	eg.HubIds = []string{hub.GetId()}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,9 +31,10 @@ type LinkedHubCache struct {
 	cancel context.CancelFunc
 
 	tracerProvider trace.TracerProvider
+	fileRefs       FileReferenceAllowlist
 }
 
-func NewLinkedHubCache(ctx context.Context, expiration time.Duration, store *mongodb.Store, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) *LinkedHubCache {
+func NewLinkedHubCache(ctx context.Context, expiration time.Duration, store *mongodb.Store, fileRefs FileReferenceAllowlist, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) *LinkedHubCache {
 	ctx, cancel := context.WithCancel(ctx)
 	c := &LinkedHubCache{
 		ctx:            ctx,
@@ -44,6 +46,7 @@ func NewLinkedHubCache(ctx context.Context, expiration time.Duration, store *mon
 		tracerProvider: tracerProvider,
 		fileWatcher:    fileWatcher,
 		store:          store,
+		fileRefs:       fileRefs,
 	}
 	c.wg.Add(2)
 	go func() {
@@ -172,6 +175,18 @@ func (c *LinkedHubCache) getHubs(ctx context.Context, eg *EnrollmentGroup) ([]*L
 	if err != nil {
 		return nil, err
 	}
+	// a hub that is not allowed by the file reference policy is a configuration error, not a failure of the
+	// hub: the enrollment group is not used, so a device is not moved to another hub of the group. Check all hubs
+	// before any linked hub is created, so no created linked hub has to be closed.
+	for _, hubID := range eg.GetHubIds() {
+		hub, ok := hubs[hubID]
+		if !ok {
+			continue
+		}
+		if err := c.fileRefs.CheckHub(hub); err != nil {
+			return nil, fmt.Errorf("cannot create linked hub(id:%v, hubId: %v): %w", hub.GetId(), hub.GetHubId(), err)
+		}
+	}
 	linkedHubs := make([]*LinkedHub, 0, len(hubs))
 	var errs []error
 	for _, hubID := range eg.GetHubIds() {
@@ -237,11 +252,17 @@ func (c *LinkedHubCache) pullOutAll() map[string]*future.Future {
 	return hubs
 }
 
+func linkedHubsKey(eg *EnrollmentGroup) string {
+	return strings.Join(append([]string{eg.GetId(), eg.GetOwner()}, eg.GetHubIds()...), "\x00")
+}
+
 func (c *LinkedHubCache) GetHubs(ctx context.Context, eg *EnrollmentGroup) ([]*LinkedHub, error) {
 	if _, ok := ctx.Deadline(); !ok {
 		return nil, errors.New("deadline is not set in ctx")
 	}
-	f, set, closer := c.getFutureToken(eg.GetId(), time.Now())
+	// the hubs of a changed enrollment group (owner or hub IDs) are loaded again, so the cached hubs of its previous
+	// version are not used
+	f, set, closer := c.getFutureToken(linkedHubsKey(eg), time.Now())
 	defer closer.Execute()
 	if set == nil {
 		v, err := f.Get(ctx)

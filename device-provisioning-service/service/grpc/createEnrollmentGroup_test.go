@@ -3,6 +3,7 @@ package grpc_test
 import (
 	"context"
 	"encoding/base64"
+	"os"
 	"testing"
 
 	"github.com/fullstorydev/grpchan/inprocgrpc"
@@ -39,22 +40,32 @@ func TestDeviceProvisionServiceServerCreateEnrollmentGroup(t *testing.T) {
 		wantErr bool
 	}{
 		{
-			name: "valid-certificateChain-file",
+			name: "invalid-certificateChain-file",
+			args: args{
+				req: &pb.CreateEnrollmentGroupRequest{
+					HubIds: eg.GetHubIds(),
+					AttestationMechanism: &pb.AttestationMechanism{
+						X509: &pb.X509Configuration{
+							CertificateChain: os.Getenv("TEST_DPS_INTERMEDIATE_CA_CERT"),
+						},
+					},
+					PreSharedKey: uriSchemeDataPreSharedKey,
+					Name:         eg.GetName(),
+				},
+			},
+			wantErr: true,
+		},
+		{
+			name: "invalid-preSharedKey-file",
 			args: args{
 				req: &pb.CreateEnrollmentGroupRequest{
 					HubIds:               eg.GetHubIds(),
 					AttestationMechanism: eg.GetAttestationMechanism(),
-					PreSharedKey:         eg.GetPreSharedKey(),
+					PreSharedKey:         os.Getenv("TEST_ROOT_CA_KEY"),
 					Name:                 eg.GetName(),
 				},
 			},
-			want: &pb.EnrollmentGroup{
-				HubIds:               eg.GetHubIds(),
-				Owner:                eg.GetOwner(),
-				AttestationMechanism: eg.GetAttestationMechanism(),
-				PreSharedKey:         eg.GetPreSharedKey(),
-				Name:                 eg.GetName(),
-			},
+			wantErr: true,
 		},
 		{
 			name: "valid-certificateChain-data",

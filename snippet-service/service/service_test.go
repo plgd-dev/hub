@@ -354,7 +354,7 @@ func TestService(t *testing.T) {
 		DeviceIdFilter:     []string{deviceID},
 		ResourceHrefFilter: []string{configuration.ResourceURI},
 		ApiAccessToken:     token,
-		JqExpressionFilter: ".n !== \"" + hubTest.TestDeviceName + "\"",
+		JqExpressionFilter: ".n != \"" + hubTest.TestDeviceName + "\"",
 	})
 	require.NoError(t, err)
 	// invalid condition for conf3 - invalid ApiAccessToken
