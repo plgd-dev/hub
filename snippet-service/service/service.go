@@ -116,7 +116,7 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 		}
 	})
 
-	ru, err := updater.NewResourceUpdater(ctx, config.Clients.ResourceAggregate.Connection, db, fileWatcher, logger, tracerProvider)
+	ru, err := updater.NewResourceUpdater(ctx, config.Clients.ResourceAggregate.Connection, config.Conditions.JqExpressionFilter, db, fileWatcher, logger, tracerProvider)
 	if err != nil {
 		closerFn.Execute()
 		return nil, fmt.Errorf("cannot create resource change handler: %w", err)

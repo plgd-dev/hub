@@ -120,3 +120,10 @@ clients:
         useSystemCAPool: false
         crl:
           enabled: false
+conditions:
+  jqExpressionFilter:
+    # maximal time to evaluate the jqExpressionFilter of one condition, 0s means the default 100ms
+    timeout: 100ms
+    # maximal total time to evaluate the jqExpressionFilters of all conditions for one resource change, 0s means the default 1s;
+    # a configuration with a condition that is not evaluated within the time limits is not applied for the resource change
+    eventTimeout: 1s
