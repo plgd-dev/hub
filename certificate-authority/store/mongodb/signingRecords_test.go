@@ -650,4 +650,6 @@ func TestStoreLoadUUIDCommonNameRecordsDecodeError(t *testing.T) {
 	})
 	// the loader does not end as if all records were visited
 	require.Error(t, err)
+	// the document can be found by the error
+	require.Contains(t, err.Error(), "9d017fad-2961-4fcc-94a9-1e1291a88ff8")
 }

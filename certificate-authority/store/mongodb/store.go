@@ -51,8 +51,9 @@ func (i *MongoIterator[T]) Next(ctx context.Context, s *T) bool {
 		return false
 	}
 	if err := i.Cursor.Decode(s); err != nil {
-		// the cursor does not keep a decode error, the iteration must not end as if all documents were visited
-		i.err = err
+		// the cursor does not keep a decode error, the iteration must not end as if all documents were visited; the ID
+		// of the document helps to find it
+		i.err = fmt.Errorf("cannot decode document %v: %w", i.Cursor.Current.Lookup("_id"), err)
 		return false
 	}
 	return true

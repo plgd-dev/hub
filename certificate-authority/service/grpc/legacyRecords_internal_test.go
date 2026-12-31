@@ -191,26 +191,60 @@ func TestSignLegacyRecordReadByIotivityOnly(t *testing.T) {
 	}
 }
 
-// failingLoadStore fails to load the signing records.
+// failingLoadStore fails to load the signing records of the queries selected by fail.
 type failingLoadStore struct {
 	*memStore
+	fail func(owner string, query *store.SigningRecordsQuery) bool
 }
 
-func (s *failingLoadStore) LoadSigningRecords(context.Context, string, *store.SigningRecordsQuery, store.Process[store.SigningRecord]) error {
-	return errors.New("store unavailable")
+func (s *failingLoadStore) LoadSigningRecords(ctx context.Context, owner string, query *store.SigningRecordsQuery, h store.Process[store.SigningRecord]) error {
+	if s.fail(owner, query) {
+		return errors.New("store unavailable")
+	}
+	return s.memStore.LoadSigningRecords(ctx, owner, query, h)
 }
 
 func TestSignOwnershipLookupFails(t *testing.T) {
+	isOwnerLookup := func(owner string, q *store.SigningRecordsQuery) bool {
+		return owner != "" && len(q.IdFilter) == 0 && len(q.DeviceIdFilter) == 0 && len(q.CommonNameFilter) == 0
+	}
+	isOtherReadingLookup := func(_ string, q *store.SigningRecordsQuery) bool {
+		return len(q.IdFilter) > 0
+	}
+	isDeviceIDLookup := func(owner string, q *store.SigningRecordsQuery) bool {
+		return owner == "" && len(q.DeviceIdFilter) > 0
+	}
+	lookups := map[string]func(string, *store.SigningRecordsQuery) bool{
+		"ownerUUID":    isOwnerLookup,
+		"otherReading": isOtherReadingLookup,
+		"deviceID":     isDeviceIDLookup,
+	}
 	for name, fn := range testSignFuncs {
-		t.Run(name, func(t *testing.T) {
-			s := newMemStore()
-			ca := newTestCertificateAuthorityServer(t, s, uuid.NewString())
-			ca.store = &failingLoadStore{memStore: s}
-			o := &ownershipTest{t: t, s: s, ca: ca, fn: fn, keys: make(map[string]*ecdsa.PrivateKey)}
-			// the client can retry the request when the ownership cannot be verified
-			err := o.sign(uuid.NewString(), "uuid:"+uuid.NewString())
-			require.Error(t, err)
-			require.Equal(t, codes.Unavailable, status.Code(err))
-		})
+		for lookupName, fail := range lookups {
+			t.Run(name+"/"+lookupName, func(t *testing.T) {
+				s := newMemStore()
+				deviceID := uuid.NewString()
+				commonName := "uuid:{" + deviceID + "}"
+				// iotivity-lite reads another UUID from the common name of the legacy record, so the UUID has another
+				// reading which is looked up
+				iotivityID, ok := iotivityCommonNameUUID(commonName)
+				require.True(t, ok)
+				owner1 := uuid.NewString()
+				storeLegacyRecord(s, owner1, commonName)
+				s.records["legacy"].DeviceId = deviceID
+				ca := newTestCertificateAuthorityServer(t, s, uuid.NewString())
+				ca.store = &failingLoadStore{memStore: s, fail: fail}
+				o := &ownershipTest{t: t, s: s, ca: ca, fn: fn, keys: make(map[string]*ecdsa.PrivateKey)}
+				// the client can retry the request when the ownership cannot be verified
+				signedID := iotivityID.String()
+				if lookupName == "deviceID" {
+					// a UUID without another reading, the lookup by the device ID is reached
+					signedID = uuid.NewString()
+				}
+				err := o.sign(uuid.NewString(), "uuid:"+signedID)
+				require.Error(t, err)
+				require.Equal(t, codes.Unavailable, status.Code(err))
+			})
+		}
 	}
 }
