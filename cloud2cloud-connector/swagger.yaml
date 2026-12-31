@@ -80,6 +80,10 @@ paths:
       tags:
         - Accounts
       summary: Create linked account
+      description: >-
+        The logins to the origin cloud and to the target cloud must be finished in the same browser. The callback of
+        the origin cloud sets a cookie which is required by the callback of the target cloud, so both clouds must
+        redirect to the same host.
       parameters:
         - $ref: "#/components/parameters/cloudId"
       responses:
@@ -115,6 +119,8 @@ paths:
       responses:
         200:
           description: redirect to get authorization code
+        403:
+          description: the login to the target cloud was finished in another browser than the login to the origin cloud
   /api/v1/events:
     $ref: "https://raw.githubusercontent.com/openconnectivityfoundation/core-extensions/ocfcloud-openapi/swagger2.0/oic.r.cloudopenapi.swagger.json#/paths/%2F%7BeventsUrl%7D"
 components:

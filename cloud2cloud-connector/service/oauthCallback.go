@@ -58,6 +58,13 @@ func (rh *RequestHandler) oAuthCallback(w http.ResponseWriter, r *http.Request) 
 	}
 	rh.provisionCache.Delete(state)
 	data := cacheData.Data()
+	if err := checkBrowserBinding(r, state, data); err != nil {
+		return http.StatusForbidden, err
+	}
+	if data.browserBinding != "" {
+		// the cookie is not needed anymore
+		http.SetCookie(w, newBrowserBindingCookie(state, "", -1, data.linkedCloud))
+	}
 	newData, err := rh.handleLinkedData(r.Context(), data, authCode)
 	if err != nil {
 		return http.StatusBadRequest, err

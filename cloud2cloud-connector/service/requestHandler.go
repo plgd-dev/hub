@@ -29,6 +29,8 @@ const (
 type ProvisionCacheData struct {
 	linkedAccount store.LinkedAccount
 	linkedCloud   store.LinkedCloud
+	// browserBinding is the value of the cookie required by the callback of the target cloud.
+	browserBinding string
 }
 
 // RequestHandler handles incoming requests

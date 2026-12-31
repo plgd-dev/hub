@@ -44,9 +44,16 @@ func (rh *RequestHandler) handleOAuth(w http.ResponseWriter, r *http.Request, li
 	if err != nil {
 		return http.StatusInternalServerError, errors.New("cannot generate token")
 	}
+	var browserBinding string
+	if linkedAccount.Data.HasOrigin() {
+		if browserBinding, err = generateRandomString(32); err != nil {
+			return http.StatusInternalServerError, errors.New("cannot generate browser binding")
+		}
+	}
 	_, loaded := rh.provisionCache.LoadOrStore(t, cache.NewElement(ProvisionCacheData{
-		linkedAccount: linkedAccount,
-		linkedCloud:   linkedCloud,
+		linkedAccount:  linkedAccount,
+		linkedCloud:    linkedCloud,
+		browserBinding: browserBinding,
 	}, time.Now().Add(CacheExpiration), nil))
 	if loaded {
 		return http.StatusInternalServerError, errors.New("cannot store key - collision")
@@ -63,6 +70,7 @@ func (rh *RequestHandler) handleOAuth(w http.ResponseWriter, r *http.Request, li
 		if oauthCfg.RedirectURL == "" {
 			oauthCfg.RedirectURL = rh.provider.Config.RedirectURL
 		}
+		http.SetCookie(w, newBrowserBindingCookie(t, browserBinding, int(CacheExpiration.Seconds()), linkedCloud))
 		url := oauthCfg.AuthCodeURL(t)
 		http.Redirect(w, r, url, http.StatusTemporaryRedirect)
 		return http.StatusOK, nil
