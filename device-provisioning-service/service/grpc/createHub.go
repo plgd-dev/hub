@@ -25,9 +25,12 @@ func (d *DeviceProvisionServiceServer) CreateHub(ctx context.Context, req *pb.Cr
 		Name:                 req.GetName(),
 		Owner:                owner,
 	}
+	if err = pb.ValidateNoFileReferences(h.FileReferences()); err != nil {
+		return nil, status.Errorf(codes.InvalidArgument, errHubFmt, req.GetHubId(), err)
+	}
 	err = d.store.CreateHub(ctx, owner, h)
 	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "hub('%v'): %v", req.GetHubId(), err)
+		return nil, status.Errorf(codes.InvalidArgument, errHubFmt, req.GetHubId(), err)
 	}
 	return h, nil
 }

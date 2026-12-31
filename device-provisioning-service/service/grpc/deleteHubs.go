@@ -16,7 +16,7 @@ func (d *DeviceProvisionServiceServer) DeleteHubs(ctx context.Context, req *pb.D
 	}
 	count, err := d.store.DeleteHubs(ctx, owner, &pb.GetHubsRequest{IdFilter: req.GetIdFilter()})
 	if err != nil {
-		return nil, status.Errorf(codes.InvalidArgument, "hub('%v'): %v", req.GetIdFilter(), err)
+		return nil, status.Errorf(codes.InvalidArgument, errHubFmt, req.GetIdFilter(), err)
 	}
 	return &pb.DeleteHubsResponse{
 		Count: count,

@@ -128,12 +128,17 @@ func (e cloudEndpoints) Deduplicate() cloudEndpoints {
 		return e
 	}
 	deduplicated := make(cloudEndpoints, 0, len(e))
-	m := make(map[uint64]struct{}, len(e))
+	type endpointKey struct {
+		id  string
+		uri string
+	}
+	m := make(map[endpointKey]struct{}, len(e))
 	for _, v := range e {
-		if _, ok := m[toCRC64([]byte(v.ID+v.URI))]; ok {
+		k := endpointKey{id: v.ID, uri: v.URI}
+		if _, ok := m[k]; ok {
 			continue
 		}
-		m[toCRC64([]byte(v.ID+v.URI))] = struct{}{}
+		m[k] = struct{}{}
 		deduplicated = append(deduplicated, v)
 	}
 	return deduplicated
