@@ -39,7 +39,8 @@ func MakeConfig(t require.TestingT) service.Config {
 
 	cfg.APIs.HTTP.Connection = config.MakeListenerConfig(config.C2C_GW_HOST)
 	cfg.APIs.HTTP.Connection.TLS.ClientCertificateRequired = false
-	cfg.APIs.HTTP.Authorization = config.MakeValidatorConfig()
+	cfg.APIs.HTTP.Authorization.Config = config.MakeValidatorConfig()
+	cfg.APIs.HTTP.Authorization.OwnerClaim = config.OWNER_CLAIM
 	cfg.APIs.HTTP.Server = config.MakeHttpServerConfig()
 
 	cfg.Clients.Eventbus.NATS = config.MakeSubscriberConfig()
@@ -49,6 +50,8 @@ func MakeConfig(t require.TestingT) service.Config {
 	cfg.Clients.Subscription.HTTP.ReconnectInterval = time.Second * 10
 	cfg.Clients.Subscription.HTTP.EmitEventTimeout = time.Second * 5
 	cfg.Clients.Subscription.HTTP.TLS = config.MakeTLSClientConfig()
+	// test events servers listen on localhost
+	cfg.Clients.Subscription.HTTP.Destination.AllowedNetworks = []string{"127.0.0.0/8", "::1/128"}
 
 	cfg.TaskQueue.GoPoolSize = 1600
 	cfg.TaskQueue.Size = 2 * 1024 * 1024
