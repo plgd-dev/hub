@@ -2,8 +2,10 @@ package cqldb_test
 
 import (
 	"context"
+	"errors"
 	"math/big"
 	"strconv"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -599,4 +601,172 @@ func BenchmarkSigningRecords(b *testing.B) {
 			wg.Wait()
 		}()
 	}
+}
+
+func TestStoreBackfillDeviceIDs(t *testing.T) {
+	s, cleanUpStore := test.NewCQLStore(t)
+	defer cleanUpStore()
+	ctx := context.Background()
+
+	deviceID := "9d017fad-2961-4fcc-94a9-1e1291a88ffd"
+	newRecord := func(id, commonName string) *store.SigningRecord {
+		return &store.SigningRecord{
+			Id:           id,
+			Owner:        "owner",
+			CommonName:   commonName,
+			PublicKey:    "publicKey",
+			CreationDate: time.Now().UnixNano(),
+			Credential: &pb.CredentialStatus{
+				CertificatePem: "certificate",
+				Date:           time.Now().UnixNano(),
+				ValidUntilDate: time.Now().Add(time.Hour).UnixNano(),
+				Serial:         big.NewInt(42).String(),
+				IssuerId:       "42424242-4242-4242-4242-424242424242",
+			},
+		}
+	}
+	// a record stored without the device ID, its common name is read as the UUID by consumers
+	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff1", "UUID:9D017FAD-2961-4FCC-94A9-1E1291A88FFD")))
+	// a record whose common name is not a UUID
+	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff2", "uuid:not-a-uuid")))
+
+	deviceIDFromCommonName := func(commonName string) (string, bool) {
+		if strings.EqualFold(commonName, "uuid:"+deviceID) {
+			return deviceID, true
+		}
+		return "", false
+	}
+	n, err := s.BackfillDeviceIDs(ctx, deviceIDFromCommonName)
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n)
+	var found []*store.SigningRecord
+	err = s.LoadSigningRecords(ctx, "", &store.SigningRecordsQuery{DeviceIdFilter: []string{deviceID}}, func(sr *store.SigningRecord) error {
+		found = append(found, sr)
+		return nil
+	})
+	require.NoError(t, err)
+	require.Len(t, found, 1)
+	require.Equal(t, "9d017fad-2961-4fcc-94a9-1e1291a88ff1", found[0].GetId())
+	require.Equal(t, deviceID, found[0].GetDeviceId())
+
+	// the records are not updated again
+	n, err = s.BackfillDeviceIDs(ctx, deviceIDFromCommonName)
+	require.NoError(t, err)
+	require.Equal(t, int64(0), n)
+}
+
+func TestStoreLoadSigningRecordsSameIDOfOwners(t *testing.T) {
+	s, cleanUpStore := test.NewCQLStore(t)
+	defer cleanUpStore()
+	ctx := context.Background()
+
+	// the ID is computed from the common name and the public key: the records of two owners have the same ID
+	const id = "9d017fad-2961-4fcc-94a9-1e1291a88ff3"
+	const deviceID = "9d017fad-2961-4fcc-94a9-1e1291a88ffd"
+	owners := []string{"a-owner", "b-owner"}
+	for _, owner := range owners {
+		require.NoError(t, s.UpdateSigningRecord(ctx, &store.SigningRecord{
+			Id:           id,
+			Owner:        owner,
+			CommonName:   "uuid:" + deviceID,
+			DeviceId:     deviceID,
+			PublicKey:    "publicKey",
+			CreationDate: time.Now().UnixNano(),
+			Credential: &pb.CredentialStatus{
+				CertificatePem: "certificate",
+				Date:           time.Now().UnixNano(),
+				ValidUntilDate: time.Now().Add(time.Hour).UnixNano(),
+				Serial:         big.NewInt(42).String(),
+				IssuerId:       "42424242-4242-4242-4242-424242424242",
+			},
+		}))
+	}
+
+	// the lookup across owners returns the record of each owner
+	var found []string
+	err := s.LoadSigningRecords(ctx, "", &store.SigningRecordsQuery{DeviceIdFilter: []string{deviceID}}, func(sr *store.SigningRecord) error {
+		found = append(found, sr.GetOwner())
+		return nil
+	})
+	require.NoError(t, err)
+	require.ElementsMatch(t, owners, found)
+}
+
+func TestStoreLoadOwners(t *testing.T) {
+	s, cleanUpStore := test.NewCQLStore(t)
+	defer cleanUpStore()
+	ctx := context.Background()
+
+	ids := []string{"9d017fad-2961-4fcc-94a9-1e1291a88ff5", "9d017fad-2961-4fcc-94a9-1e1291a88ff6", "9d017fad-2961-4fcc-94a9-1e1291a88ff7"}
+	owners := []string{"owner", "9D017FAD-2961-4FCC-94A9-1E1291A88FFD", "owner"}
+	for i, id := range ids {
+		require.NoError(t, s.UpdateSigningRecord(ctx, &store.SigningRecord{
+			Id:           id,
+			Owner:        owners[i],
+			CommonName:   "commonName" + id,
+			PublicKey:    "publicKey",
+			CreationDate: time.Now().UnixNano(),
+			Credential: &pb.CredentialStatus{
+				CertificatePem: "certificate",
+				Date:           time.Now().UnixNano(),
+				ValidUntilDate: time.Now().Add(time.Hour).UnixNano(),
+				Serial:         big.NewInt(42).String(),
+				IssuerId:       "42424242-4242-4242-4242-424242424242",
+			},
+		}))
+	}
+	var got []string
+	err := s.LoadOwners(ctx, func(owner string) error {
+		got = append(got, owner)
+		return nil
+	})
+	require.NoError(t, err)
+	// every owner is returned once, in the stored spelling
+	require.ElementsMatch(t, []string{"owner", "9D017FAD-2961-4FCC-94A9-1E1291A88FFD"}, got)
+
+	// an error of the callback stops the loading
+	errStop := errors.New("stop")
+	err = s.LoadOwners(ctx, func(string) error {
+		return errStop
+	})
+	require.ErrorIs(t, err, errStop)
+}
+
+func TestStoreLoadUUIDCommonNameRecords(t *testing.T) {
+	s, cleanUpStore := test.NewCQLStore(t)
+	defer cleanUpStore()
+	ctx := context.Background()
+
+	newRecord := func(id, commonName string, validUntil time.Time) *store.SigningRecord {
+		return &store.SigningRecord{
+			Id:           id,
+			Owner:        "owner",
+			CommonName:   commonName,
+			PublicKey:    "publicKey",
+			CreationDate: time.Now().UnixNano(),
+			Credential: &pb.CredentialStatus{
+				CertificatePem: "certificate",
+				Date:           time.Now().UnixNano(),
+				ValidUntilDate: validUntil.UnixNano(),
+				Serial:         big.NewInt(42).String(),
+				IssuerId:       "42424242-4242-4242-4242-424242424242",
+			},
+		}
+	}
+	active := time.Now().Add(time.Hour)
+	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff8", "device UUID:x", active)))
+	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff9", "not a device", active)))
+	// a record without a device ID is stored with the TTL of its certificate, an expired one must be a device record
+	expired := newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ffa", "uuid:9d017fad-2961-4fcc-94a9-1e1291a88ffb", time.Now().Add(-time.Hour))
+	expired.DeviceId = "9d017fad-2961-4fcc-94a9-1e1291a88ffb"
+	require.NoError(t, s.UpdateSigningRecord(ctx, expired))
+
+	var got []string
+	err := s.LoadUUIDCommonNameRecords(ctx, func(sr *store.SigningRecord) error {
+		got = append(got, sr.GetId())
+		return nil
+	})
+	require.NoError(t, err)
+	// only the active records whose common name contains "uuid:" in any case
+	require.Equal(t, []string{"9d017fad-2961-4fcc-94a9-1e1291a88ff8"}, got)
 }

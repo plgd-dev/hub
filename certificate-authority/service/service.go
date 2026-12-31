@@ -62,6 +62,7 @@ func newStore(ctx context.Context, config StorageConfig, fileWatcher *fsnotify.W
 			log.Errorf("failed to close mongodb store: %w", errC)
 		}
 	})
+	// the signing records stored before the ownership check are migrated by the certificate authority server
 	if config.CleanUpRecords == "" {
 		return db, fl.ToFunction(), nil
 	}

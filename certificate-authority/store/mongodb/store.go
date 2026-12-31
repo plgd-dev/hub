@@ -27,6 +27,13 @@ var deviceIDKeyQueryIndex = mongo.IndexModel{
 	},
 }
 
+// ownerKeyQueryIndex serves queries by owner only, e.g. the check whether a UUID is used by another owner.
+var ownerKeyQueryIndex = mongo.IndexModel{
+	Keys: bson.D{
+		{Key: store.OwnerKey, Value: 1},
+	},
+}
+
 var commonNameKeyQueryIndex = mongo.IndexModel{
 	Keys: bson.D{
 		{Key: store.CommonNameKey, Value: 1},
@@ -36,17 +43,26 @@ var commonNameKeyQueryIndex = mongo.IndexModel{
 
 type MongoIterator[T any] struct {
 	Cursor *mongo.Cursor
+	err    error
 }
 
 func (i *MongoIterator[T]) Next(ctx context.Context, s *T) bool {
 	if !i.Cursor.Next(ctx) {
 		return false
 	}
-	err := i.Cursor.Decode(s)
-	return err == nil
+	if err := i.Cursor.Decode(s); err != nil {
+		// the cursor does not keep a decode error, the iteration must not end as if all documents were visited; the ID
+		// of the document helps to find it
+		i.err = fmt.Errorf("cannot decode document %v: %w", i.Cursor.Current.Lookup("_id"), err)
+		return false
+	}
+	return true
 }
 
 func (i *MongoIterator[T]) Err() error {
+	if i.err != nil {
+		return i.err
+	}
 	return i.Cursor.Err()
 }
 
@@ -80,7 +96,7 @@ func New(ctx context.Context, cfg *Config, fileWatcher *fsnotify.Watcher, logger
 		return nil, fmt.Errorf("could not create cert manager: %w", err)
 	}
 	m, err := pkgMongo.NewStoreWithCollections(ctx, &cfg.Mongo, certManager.GetTLSConfig(), tracerProvider, map[string][]mongo.IndexModel{
-		signingRecordsCol: {commonNameKeyQueryIndex, deviceIDKeyQueryIndex},
+		signingRecordsCol: {commonNameKeyQueryIndex, deviceIDKeyQueryIndex, ownerKeyQueryIndex},
 		revocationListCol: nil,
 	})
 	if err != nil {

@@ -57,7 +57,7 @@ func (s *CertificateAuthorityServer) SignIdentityCertificate(ctx context.Context
 	}
 	signingRecord.Credential.CertificatePem = string(cert)
 	if err := s.updateSigningRecord(ctx, signingRecord); err != nil {
-		return nil, logger.LogAndReturnError(status.Errorf(codes.InvalidArgument, fmtError, err))
+		return nil, logger.LogAndReturnError(status.Errorf(updateSigningRecordErrorCode(err), fmtError, err))
 	}
 	logger.With("crt", string(cert)).Debugf("CertificateAuthorityServer.SignIdentityCertificate")
 

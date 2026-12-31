@@ -31,9 +31,11 @@ const (
 type CertificateAuthorityClient interface {
 	// SignIdentityCertificate sends a Identity Certificate Signing Request to the certificate authority
 	// and obtains a signed certificate. Both in the PEM format. It adds EKU: '1.3.6.1.4.1.44924.1.6' .
+	// The issued certificate is an end-entity certificate without subject alternative names.
 	SignIdentityCertificate(ctx context.Context, in *SignCertificateRequest, opts ...grpc.CallOption) (*SignCertificateResponse, error)
 	// SignCertificate sends a Certificate Signing Request to the certificate authority
 	// and obtains a signed certificate. Both in the PEM format.
+	// The issued certificate is an end-entity certificate without subject alternative names. Only the EKUs serverAuth, clientAuth and '1.3.6.1.4.1.44924.1.6' are taken from the request, other extensions of the request are ignored.
 	SignCertificate(ctx context.Context, in *SignCertificateRequest, opts ...grpc.CallOption) (*SignCertificateResponse, error)
 	// Get signed certificate records.
 	GetSigningRecords(ctx context.Context, in *GetSigningRecordsRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[SigningRecord], error)
@@ -104,9 +106,11 @@ func (c *certificateAuthorityClient) DeleteSigningRecords(ctx context.Context, i
 type CertificateAuthorityServer interface {
 	// SignIdentityCertificate sends a Identity Certificate Signing Request to the certificate authority
 	// and obtains a signed certificate. Both in the PEM format. It adds EKU: '1.3.6.1.4.1.44924.1.6' .
+	// The issued certificate is an end-entity certificate without subject alternative names.
 	SignIdentityCertificate(context.Context, *SignCertificateRequest) (*SignCertificateResponse, error)
 	// SignCertificate sends a Certificate Signing Request to the certificate authority
 	// and obtains a signed certificate. Both in the PEM format.
+	// The issued certificate is an end-entity certificate without subject alternative names. Only the EKUs serverAuth, clientAuth and '1.3.6.1.4.1.44924.1.6' are taken from the request, other extensions of the request are ignored.
 	SignCertificate(context.Context, *SignCertificateRequest) (*SignCertificateResponse, error)
 	// Get signed certificate records.
 	GetSigningRecords(*GetSigningRecordsRequest, grpc.ServerStreamingServer[SigningRecord]) error

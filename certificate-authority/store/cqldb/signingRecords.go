@@ -142,7 +142,13 @@ func toSigningRecordsQueryFilter(owner string, queries *store.SigningRecordsQuer
 		or = append(or, q)
 	}
 	if len(queries.GetDeviceIdFilter()) > 0 {
-		q := toDeviceIDQueryFilter(owner, queries.GetDeviceIdFilter())
+		var q string
+		if owner == "" {
+			// records of all owners
+			q = fmt.Sprintf("%v IN %v", deviceIDKey, stringsToCQLSet(queries.GetDeviceIdFilter(), false))
+		} else {
+			q = toDeviceIDQueryFilter(owner, queries.GetDeviceIdFilter())
+		}
 		if allowFiltering {
 			q += " ALLOW FILTERING"
 		}
@@ -344,7 +350,7 @@ func (s *Store) LoadSigningRecords(ctx context.Context, owner string, query *sto
 		ctx:      ctx,
 		s:        s,
 		queries:  toSigningRecordsQueryFilter(owner, query, true),
-		provided: make(map[string]struct{}, 32),
+		provided: make(map[primaryKeyValues]struct{}, 32),
 	}
 	var err error
 	for {
@@ -381,7 +387,7 @@ type SigningRecordsIterator struct {
 	queriesIdx int
 	iter       *gocql.Iter
 	err        error
-	provided   map[string]struct{}
+	provided   map[primaryKeyValues]struct{}
 }
 
 func (i *SigningRecordsIterator) nextQuery() bool {
@@ -411,9 +417,11 @@ func (i *SigningRecordsIterator) close() error {
 
 func (i *SigningRecordsIterator) Next(_ context.Context, s *store.SigningRecord) bool {
 	for i.next(s) {
-		if _, ok := i.provided[s.GetId()]; !ok {
-			// filter duplicated records
-			i.provided[s.GetId()] = struct{}{}
+		// filter duplicated rows of a record: records of different owners can have the same ID (the ID does not
+		// contain the owner), so a record is identified by its primary key
+		key := primaryKeyValues{id: s.GetId(), owner: s.GetOwner(), commonName: s.GetCommonName()}
+		if _, ok := i.provided[key]; !ok {
+			i.provided[key] = struct{}{}
 			return true
 		}
 	}
@@ -455,4 +463,111 @@ func (i *SigningRecordsIterator) next(s *store.SigningRecord) bool {
 
 func (i *SigningRecordsIterator) Err() error {
 	return i.err
+}
+
+func (s *Store) BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName func(commonName string) (string, bool)) (int64, error) {
+	// the device ID is not indexed: all records are read
+	iter := s.Session().Query(cqldb.SelectCommand + " " + dataKey + " " + cqldb.FromClause + " " + s.Table()).WithContext(ctx).Iter()
+	type update struct {
+		record *store.SigningRecord
+		data   []byte
+	}
+	var updates []update
+	now := time.Now().UnixNano()
+	var data []byte
+	var errs []error
+	for iter.Scan(&data) {
+		var sr store.SigningRecord
+		if err := utils.Unmarshal(data, &sr); err != nil {
+			errs = append(errs, fmt.Errorf("cannot decode signing record: %w", err))
+			continue
+		}
+		if sr.GetDeviceId() != "" || sr.GetCredential().GetValidUntilDate() <= now {
+			continue
+		}
+		deviceID, ok := deviceIDFromCommonName(sr.GetCommonName())
+		if !ok {
+			continue
+		}
+		sr.DeviceId = deviceID
+		updates = append(updates, update{record: &sr, data: append([]byte(nil), data...)})
+	}
+	if err := iter.Close(); err != nil {
+		return 0, err
+	}
+	var count int64
+	for _, u := range updates {
+		applied, err := s.setDeviceID(ctx, u.record, u.data)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("cannot set the device ID of signing record %v: %w", u.record.GetId(), err))
+			continue
+		}
+		if applied {
+			count++
+		}
+	}
+	return count, errors.Join(errs...)
+}
+
+func (s *Store) LoadUUIDCommonNameRecords(ctx context.Context, p store.Process[store.SigningRecord]) error {
+	// the common name is not indexed: all records are read
+	iter := s.Session().Query(cqldb.SelectCommand + " " + dataKey + " " + cqldb.FromClause + " " + s.Table()).WithContext(ctx).Iter()
+	now := time.Now().UnixNano()
+	var data []byte
+	for iter.Scan(&data) {
+		var sr store.SigningRecord
+		if err := utils.Unmarshal(data, &sr); err != nil {
+			_ = iter.Close()
+			return fmt.Errorf("cannot decode signing record: %w", err)
+		}
+		if sr.GetCredential().GetValidUntilDate() <= now || !strings.Contains(strings.ToLower(sr.GetCommonName()), "uuid:") {
+			continue
+		}
+		if err := p(&sr); err != nil {
+			_ = iter.Close()
+			return err
+		}
+	}
+	return iter.Close()
+}
+
+func (s *Store) LoadOwners(ctx context.Context, p func(owner string) error) error {
+	// the owner is not a partition key: all records are read
+	iter := s.Session().Query(cqldb.SelectCommand + " " + ownerKey + " " + cqldb.FromClause + " " + s.Table()).WithContext(ctx).Iter()
+	seen := make(map[string]struct{})
+	var owner string
+	for iter.Scan(&owner) {
+		if _, ok := seen[owner]; ok {
+			continue
+		}
+		seen[owner] = struct{}{}
+		if err := p(owner); err != nil {
+			_ = iter.Close()
+			return err
+		}
+	}
+	return iter.Close()
+}
+
+// setDeviceID stores the record with the device ID if the stored data were not changed meanwhile (e.g. the record was
+// deleted). Like the other records of devices, the record does not expire.
+func (s *Store) setDeviceID(ctx context.Context, sr *store.SigningRecord, oldData []byte) (bool, error) {
+	if err := sr.Validate(); err != nil {
+		return false, err
+	}
+	data, err := utils.Marshal(sr)
+	if err != nil {
+		return false, err
+	}
+	deviceID, err := gocql.ParseUUID(sr.GetDeviceId())
+	if err != nil {
+		return false, err
+	}
+	id, err := gocql.ParseUUID(sr.GetId())
+	if err != nil {
+		return false, err
+	}
+	q := "UPDATE " + s.Table() + " USING TTL 0 SET " + deviceIDKey + "=?," + dataKey + "=? WHERE " +
+		idKey + "=? AND " + ownerKey + "=? AND " + commonNameKey + "=? IF " + dataKey + "=?"
+	return s.Session().Query(q, deviceID, data, id, sr.GetOwner(), sr.GetCommonName(), oldData).WithContext(ctx).ScanCAS(nil)
 }
