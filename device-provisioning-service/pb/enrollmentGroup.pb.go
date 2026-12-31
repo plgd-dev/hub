@@ -25,7 +25,7 @@ type X509Configuration struct {
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
-	// chain certficates authorities: ..<-intermediateCA1<-intermediateCA<-RootCA which is used to match enrollment group. Supported formats: </path/to/cert.pem>,<data:;base64,{PEM in BASE64}>
+	// chain certficates authorities: ..<-intermediateCA1<-intermediateCA<-RootCA which is used to match enrollment group. Supported formats: <data:;base64,{PEM in BASE64}>, </path/to/cert.pem> (file paths only in the service configuration file, not through the API)
 	CertificateChain string `protobuf:"bytes,1,opt,name=certificate_chain,json=certificateChain,proto3" json:"certificate_chain,omitempty" bson:"certificateChain"` // @gotags: bson:"certificateChain"
 	// the certificate name must be one from certificate_chain, it is used to match enrollment group. If empty, the first certificate from certificate_chain is used
 	LeadCertificateName string `protobuf:"bytes,2,opt,name=lead_certificate_name,json=leadCertificateName,proto3" json:"lead_certificate_name,omitempty" bson:"leadCertificateName"` // @gotags: bson:"leadCertificateName"
@@ -147,7 +147,7 @@ type EnrollmentGroup struct {
 	AttestationMechanism *AttestationMechanism `protobuf:"bytes,3,opt,name=attestation_mechanism,json=attestationMechanism,proto3" json:"attestation_mechanism,omitempty" bson:"attestationMechanism"` // @gotags: bson:"attestationMechanism"
 	// Hub configuration to configure device.
 	HubIds []string `protobuf:"bytes,7,rep,name=hub_ids,json=hubIds,proto3" json:"hub_ids,omitempty" bson:"hubIds"` // @gotags: bson:"hubIds"
-	// Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: </path/to/psk>,<data:;base64,{PSK in BASE64}>
+	// Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: <data:;base64,{PSK in BASE64}>, </path/to/psk> (file paths only in the service configuration file, not through the API)
 	PreSharedKey string `protobuf:"bytes,5,opt,name=pre_shared_key,json=preSharedKey,proto3" json:"pre_shared_key,omitempty" bson:"preSharedKey"` // @gotags: bson:"preSharedKey"
 	// name of enrollment group
 	Name string `protobuf:"bytes,6,opt,name=name,proto3" json:"name,omitempty" bson:"name"` // @gotags: bson:"name"
@@ -236,7 +236,7 @@ type CreateEnrollmentGroupRequest struct {
 	AttestationMechanism *AttestationMechanism `protobuf:"bytes,2,opt,name=attestation_mechanism,json=attestationMechanism,proto3" json:"attestation_mechanism,omitempty"`
 	// Hub configuration to configure device.
 	HubIds []string `protobuf:"bytes,6,rep,name=hub_ids,json=hubIds,proto3" json:"hub_ids,omitempty"`
-	// Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: </path/to/psk>,<data:;base64,{PSK in BASE64}>
+	// Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: <data:;base64,{PSK in BASE64}>, </path/to/psk> (file paths only in the service configuration file, not through the API)
 	PreSharedKey string `protobuf:"bytes,4,opt,name=pre_shared_key,json=preSharedKey,proto3" json:"pre_shared_key,omitempty"`
 	// name of enrollment group
 	Name string `protobuf:"bytes,5,opt,name=name,proto3" json:"name,omitempty"`
@@ -377,7 +377,7 @@ type UpdateEnrollmentGroup struct {
 	AttestationMechanism *AttestationMechanism `protobuf:"bytes,2,opt,name=attestation_mechanism,json=attestationMechanism,proto3" json:"attestation_mechanism,omitempty"`
 	// Hub configuration to configure device.
 	HubIds []string `protobuf:"bytes,6,rep,name=hub_ids,json=hubIds,proto3" json:"hub_ids,omitempty"`
-	// Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: </path/to/psk>,<data:;base64,{PSK in BASE64}>
+	// Pre shared key for devices in enrollment group. It can be used for maintenance operations by d2d client. Supported formats: <data:;base64,{PSK in BASE64}>, </path/to/psk> (file paths only in the service configuration file, not through the API)
 	PreSharedKey string `protobuf:"bytes,4,opt,name=pre_shared_key,json=preSharedKey,proto3" json:"pre_shared_key,omitempty"`
 	// name of enrollment group
 	Name string `protobuf:"bytes,5,opt,name=name,proto3" json:"name,omitempty" bson:"name"` // @gotags: bson:"name"

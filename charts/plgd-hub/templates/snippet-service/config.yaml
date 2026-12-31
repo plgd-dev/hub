@@ -96,5 +96,9 @@ data:
             useSystemCAPool: {{ .clients.resourceAggregate.grpc.tls.useSystemCAPool }}
             {{- include "plgd-hub.crlInternalConfig" (list $ $raClientTls.crl) | indent 12 }}
       {{- include "plgd-hub.openTelemetryExporterConfig" (list $ $cert ) | nindent 6 }}
+    conditions:
+      jqExpressionFilter:
+        timeout: {{ .conditions.jqExpressionFilter.timeout }}
+        eventTimeout: {{ .conditions.jqExpressionFilter.eventTimeout }}
   {{- end }}
 {{- end }}

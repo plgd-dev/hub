@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"crypto/tls"
-	"crypto/x509"
 	"errors"
 	"fmt"
 	"net"
@@ -137,9 +136,13 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 	}
 	closer.AddFunc(closeStore)
 
+	fileRefs, err := NewFileReferenceAllowlist(config.EnrollmentGroups)
+	if err != nil {
+		closer.Execute()
+		return nil, fmt.Errorf("cannot create file reference allowlist: %w", err)
+	}
 	storePreConfiguredEnrollmentGroups(ctx, config, store)
-
-	enrollmentGroupsCache := NewEnrollmentGroupsCache(ctx, config.Clients.Storage.CacheExpiration, store, logger)
+	enrollmentGroupsCache := NewEnrollmentGroupsCache(ctx, config.Clients.Storage.CacheExpiration, store, fileRefs, logger)
 	closer.AddFunc(enrollmentGroupsCache.Close)
 	enrollmentGroupsRunner := periodic.New(ctx.Done(), config.Clients.Storage.CacheExpiration/2)
 	enrollmentGroupsRunner(func(now time.Time) bool {
@@ -154,11 +157,6 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 	for _, o := range opts {
 		optCfg = o(optCfg)
 	}
-	runner := periodic.New(ctx.Done(), config.APIs.COAP.InactivityMonitor.Timeout/2)
-	runner(func(now time.Time) bool {
-		optCfg.authHandler.GetChainsCache().CheckExpirations(now)
-		return true
-	})
 
 	var httpService *http.Service
 	if config.APIs.HTTP.Enabled {
@@ -169,7 +167,7 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 		}
 	}
 
-	linkedHubCache := NewLinkedHubCache(ctx, config.Clients.Storage.CacheExpiration, store, fileWatcher, logger, tracerProvider)
+	linkedHubCache := NewLinkedHubCache(ctx, config.Clients.Storage.CacheExpiration, store, fileRefs, fileWatcher, logger, tracerProvider)
 	s := Service{
 		config:         config,
 		linkedHubCache: linkedHubCache,
@@ -217,12 +215,16 @@ func (RequestHandle) DefaultHandler(_ context.Context, req *mux.Message, _ *Sess
 
 const clientKey = "client"
 
-func (server *Service) getVerifiedChain(ctx context.Context, conn net.Conn) (verifiedChains [][]*x509.Certificate) {
-	var certRaw []byte
+func (server *Service) getVerifiedPeer(ctx context.Context, conn net.Conn) *VerifiedPeer {
+	// the connection is not monitored for inactivity yet, so the handshake and the verification are limited
+	ctx, cancel := context.WithTimeout(ctx, server.config.APIs.COAP.InactivityMonitor.Timeout)
+	defer cancel()
+	// the certificates presented by the peer, in the order passed to VerifyPeerCertificate
+	var rawCerts [][]byte
 	switch tlsCon := conn.(type) {
 	case *tls.Conn:
-		if len(tlsCon.ConnectionState().PeerCertificates) > 0 {
-			certRaw = tlsCon.ConnectionState().PeerCertificates[0].Raw
+		for _, c := range tlsCon.ConnectionState().PeerCertificates {
+			rawCerts = append(rawCerts, c.Raw)
 		}
 	case *dtls.Conn:
 		if err := tlsCon.HandshakeContext(ctx); err != nil {
@@ -235,29 +237,28 @@ func (server *Service) getVerifiedChain(ctx context.Context, conn net.Conn) (ver
 			server.logger.With(remoterAddr, conn.RemoteAddr().String()).Errorf("cannot get connection state")
 			return nil
 		}
-		if len(cs.PeerCertificates) > 0 {
-			certRaw = cs.PeerCertificates[0]
-		}
+		rawCerts = cs.PeerCertificates
 	default:
 		server.logger.With(remoterAddr, conn.RemoteAddr().String()).Errorf("unknown connection type: %T", conn)
 		return nil
 	}
-	if len(certRaw) == 0 {
+	if len(rawCerts) == 0 || len(rawCerts[0]) == 0 {
 		server.logger.With(remoterAddr, conn.RemoteAddr().String()).Debugf("cannot get verified chain: peer certificates are empty")
 		return nil
 	}
-	id := toCRC64(certRaw)
-	v := server.authHandler.GetChainsCache().Load(id)
-	if v != nil {
-		return v.Data()
+	// the certificates of this connection are verified again: the result of the handshake is not shared with other
+	// connections, which can present the same certificates
+	peer, err := server.authHandler.VerifyPeer(ctx, rawCerts)
+	if err != nil {
+		server.logger.With(remoterAddr, conn.RemoteAddr().String()).Debugf("cannot get verified chain: %v", err)
+		return nil
 	}
-	server.logger.With(remoterAddr, conn.RemoteAddr().String()).Debugf("cannot get verified chain: it is not set")
-	return nil
+	return peer
 }
 
 func (server *Service) coapConnOnNew(coapConn mux.Conn) {
-	verifiedChains := server.getVerifiedChain(server.ctx, coapConn.NetConn())
-	session := newSession(server, coapConn, verifiedChains)
+	verifiedPeer := server.getVerifiedPeer(server.ctx, coapConn.NetConn())
+	session := newSession(server, coapConn, verifiedPeer)
 	coapConn.SetContextValue(clientKey, session)
 	coapConn.AddOnClose(func() {
 		session.OnClose()

@@ -63,6 +63,7 @@ type DBSub struct {
 	SigningSecret  string
 	Initialized    bool `bson:"initialized"`
 	AccessToken    string
+	Owner          string `bson:"owner,omitempty"`
 }
 
 func makeDBSub(sub store.Subscription) DBSub {
@@ -79,6 +80,7 @@ func makeDBSub(sub store.Subscription) DBSub {
 		SigningSecret:  sub.SigningSecret,
 		Initialized:    sub.Initialized,
 		AccessToken:    sub.AccessToken,
+		Owner:          sub.Owner,
 	}
 }
 
@@ -249,6 +251,7 @@ func (s *Store) LoadSubscriptions(ctx context.Context, query store.SubscriptionQ
 
 type subscriptionIterator struct {
 	iter *mongo.Cursor
+	err  error
 }
 
 func convertToSubscription(sub DBSub) (s store.Subscription) {
@@ -263,24 +266,24 @@ func convertToSubscription(sub DBSub) (s store.Subscription) {
 	s.SequenceNumber = sub.SequenceNumber
 	s.SigningSecret = sub.SigningSecret
 	s.AccessToken = sub.AccessToken
+	s.Owner = sub.Owner
 	return
 }
 
 func (i *subscriptionIterator) Next(ctx context.Context, s *store.Subscription) bool {
-	var sub DBSub
-
-	if !i.iter.Next(ctx) {
-		return false
+	for i.iter.Next(ctx) {
+		var sub DBSub
+		if err := i.iter.Decode(&sub); err != nil {
+			// a record that cannot be decoded does not stop the iteration, Err reports it
+			i.err = errors.Join(i.err, &store.InvalidRecordError{ID: i.iter.Current.Lookup(pkgMongo.IDKey), Err: err})
+			continue
+		}
+		*s = convertToSubscription(sub)
+		return true
 	}
-
-	err := i.iter.Decode(&sub)
-	if err != nil {
-		return false
-	}
-	*s = convertToSubscription(sub)
-	return true
+	return false
 }
 
 func (i *subscriptionIterator) Err() error {
-	return i.iter.Err()
+	return errors.Join(i.iter.Err(), i.err)
 }

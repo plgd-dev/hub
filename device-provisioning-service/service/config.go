@@ -2,7 +2,6 @@ package service
 
 import (
 	"fmt"
-	"hash/crc64"
 	"time"
 
 	"github.com/plgd-dev/hub/v2/device-provisioning-service/pb"
@@ -157,12 +156,6 @@ func (g EnrollmentGroups) FindByID(id string) (EnrollmentGroupConfig, bool) {
 		}
 	}
 	return EnrollmentGroupConfig{}, false
-}
-
-func toCRC64(d []byte) uint64 {
-	c := crc64.New(crc64.MakeTable(crc64.ISO))
-	c.Write(d)
-	return c.Sum64()
 }
 
 type X509 struct {
