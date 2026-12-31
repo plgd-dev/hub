@@ -48,23 +48,31 @@ func (rh *RequestHandler) handleLinkedData(ctx context.Context, data ProvisionCa
 	return data, nil
 }
 
+// startLinking redirects the browser to the login to the origin cloud.
+func (rh *RequestHandler) startLinking(w http.ResponseWriter, r *http.Request, key string) (int, error) {
+	data, ok := rh.pullOutProvisionData(key)
+	if !ok || data.browserBinding != "" {
+		return http.StatusBadRequest, errors.New("invalid/expired linking")
+	}
+	return rh.handleOAuth(w, r, data.linkedAccount, data.linkedCloud)
+}
+
 func (rh *RequestHandler) oAuthCallback(w http.ResponseWriter, r *http.Request) (int, error) {
+	if key := r.URL.Query().Get(linkingKey); key != "" && r.Method == http.MethodGet {
+		return rh.startLinking(w, r, key)
+	}
 	authCode := r.FormValue("code")
 	state := r.FormValue("state")
 
-	cacheData := rh.provisionCache.Load(state)
-	if cacheData == nil {
+	data, ok := rh.pullOutProvisionData(state)
+	if !ok {
 		return http.StatusBadRequest, errors.New("invalid/expired OAuth state")
 	}
-	rh.provisionCache.Delete(state)
-	data := cacheData.Data()
 	if err := checkBrowserBinding(r, state, data); err != nil {
 		return http.StatusForbidden, err
 	}
-	if data.browserBinding != "" {
-		// the cookie is not needed anymore
-		http.SetCookie(w, newBrowserBindingCookie(state, "", -1, data.linkedCloud))
-	}
+	// the cookie is not needed anymore
+	http.SetCookie(w, newBrowserBindingCookie(state, "", -1, data.responseMode))
 	newData, err := rh.handleLinkedData(r.Context(), data, authCode)
 	if err != nil {
 		return http.StatusBadRequest, err

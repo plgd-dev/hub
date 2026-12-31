@@ -6,8 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
-
-	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
 )
 
 // The __Host- prefix lets only this host set the cookie, over a secure connection and for the whole host.
@@ -15,7 +13,7 @@ const browserBindingCookiePrefix = "__Host-c2c-linking-"
 
 const responseModeFormPost = "form_post"
 
-var errInvalidBrowserBinding = errors.New("the login to the target cloud must be finished in the browser which logged in to the origin cloud")
+var errInvalidBrowserBinding = errors.New("the linking of the account must be finished in the browser which started it")
 
 // browserBindingCookieName returns the name for the OAuth state, so more accounts can be linked at once.
 func browserBindingCookieName(state string) string {
@@ -23,9 +21,9 @@ func browserBindingCookieName(state string) string {
 	return browserBindingCookiePrefix + hex.EncodeToString(sum[:16])
 }
 
-func newBrowserBindingCookie(state, value string, maxAge int, linkedCloud store.LinkedCloud) *http.Cookie {
+func newBrowserBindingCookie(state, value string, maxAge int, responseMode string) *http.Cookie {
 	sameSite := http.SameSiteLaxMode
-	if linkedCloud.OAuth.ResponseMode == responseModeFormPost {
+	if responseMode == responseModeFormPost {
 		// the callback is a cross-site POST request, which does not carry a Lax cookie
 		sameSite = http.SameSiteNoneMode
 	}
@@ -40,13 +38,9 @@ func newBrowserBindingCookie(state, value string, maxAge int, linkedCloud store.
 	}
 }
 
-// checkBrowserBinding verifies that the callback of the target cloud comes from the browser which finished the
-// login to the origin cloud. The owner of that login was verified, but the authorization code of the target cloud
-// says nothing about the user who started the linking.
+// checkBrowserBinding verifies that the callback comes from the browser which was redirected to the login. Neither
+// the state nor the authorization code says it: both can be sent to another user in a link to the callback.
 func checkBrowserBinding(r *http.Request, state string, data ProvisionCacheData) error {
-	if !data.linkedAccount.Data.HasOrigin() {
-		return nil
-	}
 	cookie, err := r.Cookie(browserBindingCookieName(state))
 	if err != nil {
 		return errInvalidBrowserBinding

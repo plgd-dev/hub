@@ -81,14 +81,15 @@ paths:
         - Accounts
       summary: Create linked account
       description: >-
-        The logins to the origin cloud and to the target cloud must be finished in the same browser. The callback of
-        the origin cloud sets a cookie which is required by the callback of the target cloud, so both clouds must
+        Redirects to a URL of the connector, which must be opened in the browser of the user. It is valid for 10
+        minutes and can be used only once. It sets a cookie and redirects to the login to the origin cloud. The logins
+        to the origin cloud and to the target cloud must be finished in the same browser, and both clouds must
         redirect to the same host.
       parameters:
         - $ref: "#/components/parameters/cloudId"
       responses:
         307:
-          description: redirect to get authorization code
+          description: redirect to the URL which starts the logins
       security:
         - c2c_connector_auth:
             - empty
@@ -120,7 +121,7 @@ paths:
         200:
           description: redirect to get authorization code
         403:
-          description: the login to the target cloud was finished in another browser than the login to the origin cloud
+          description: the login was finished in another browser than the one which started the linking
   /api/v1/events:
     $ref: "https://raw.githubusercontent.com/openconnectivityfoundation/core-extensions/ocfcloud-openapi/swagger2.0/oic.r.cloudopenapi.swagger.json#/paths/%2F%7BeventsUrl%7D"
 components:

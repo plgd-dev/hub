@@ -29,8 +29,11 @@ const (
 type ProvisionCacheData struct {
 	linkedAccount store.LinkedAccount
 	linkedCloud   store.LinkedCloud
-	// browserBinding is the value of the cookie required by the callback of the target cloud.
+	// browserBinding is the value of the cookie required by the OAuth callback. It is empty for a linking which
+	// was not started in a browser yet.
 	browserBinding string
+	// responseMode is the OAuth response mode of the cloud which calls the callback.
+	responseMode string
 }
 
 // RequestHandler handles incoming requests
