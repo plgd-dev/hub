@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -71,6 +72,18 @@ func (rh *RequestHandler) deleteLinkedAccount(r *http.Request) (int, error) {
 	vars := mux.Vars(r)
 	cloudID := vars[cloudIDKey]
 	accountID := vars[accountIDKey]
+
+	owner, err := rh.getOwner(r)
+	if err != nil {
+		return http.StatusUnauthorized, err
+	}
+	account, ok := rh.store.LoadLinkedAccount(cloudID, accountID)
+	if !ok {
+		return http.StatusBadRequest, errors.New("cannot load linked account: not found")
+	}
+	if account.UserID != owner && !rh.isAdministrator(owner) {
+		return http.StatusForbidden, errors.New("permission denied")
+	}
 
 	linkedAccount, err := rh.store.PullOutLinkedAccount(r.Context(), cloudID, accountID)
 	if err != nil {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"reflect"
 	"strings"
@@ -189,8 +190,12 @@ func Do(t *testing.T, req *http.Request) *http.Response {
 	trans.TLSClientConfig = &tls.Config{
 		InsecureSkipVerify: true,
 	}
+	// keep the cookies between redirects as a browser does
+	jar, err := cookiejar.New(nil)
+	require.NoError(t, err)
 	c := http.Client{
 		Transport: trans,
+		Jar:       jar,
 	}
 	resp, err := c.Do(req)
 	require.NoError(t, err)

@@ -256,7 +256,7 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 	subMgr := NewSubscriptionManager(config.APIs.HTTP.EventsURL, isClient, raClient, store, devicesSubscription,
 		provider, taskProcessor.Trigger, tracerProvider)
 
-	requestHandler := NewRequestHandler(config.APIs.HTTP.Authorization.OwnerClaim, provider, subMgr, store, taskProcessor.Trigger, tracerProvider)
+	requestHandler := NewRequestHandler(config.APIs.HTTP, provider, subMgr, store, taskProcessor.Trigger, validator, tracerProvider)
 
 	auth := newAuthInterceptor(validator)
 

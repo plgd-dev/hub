@@ -1,6 +1,7 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"sync"
@@ -9,7 +10,18 @@ import (
 )
 
 func (rh *RequestHandler) deleteLinkedCloud(r *http.Request) (int, error) {
+	owner, err := rh.getOwner(r)
+	if err != nil {
+		return http.StatusUnauthorized, err
+	}
 	linkedCloudID := mux.Vars(r)[cloudIDKey]
+	linkedCloud, ok := rh.store.LoadCloud(linkedCloudID)
+	if !ok {
+		return http.StatusBadRequest, errors.New("not found")
+	}
+	if !rh.canManageLinkedCloud(owner, linkedCloud) {
+		return http.StatusForbidden, errors.New("permission denied")
+	}
 	cloud, err := rh.store.PullOutCloud(r.Context(), linkedCloudID)
 	if err != nil {
 		return http.StatusBadRequest, err

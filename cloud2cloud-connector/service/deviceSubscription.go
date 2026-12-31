@@ -49,11 +49,12 @@ func (s *SubscriptionManager) SubscribeToDevice(ctx context.Context, deviceID st
 	}
 	sub.ID, err = s.subscribeToDevice(ctx, linkedAccount, linkedCloud, correlationID, signingSecret, deviceID)
 	if err != nil {
-		s.cache.Delete(correlationID)
+		s.abortPending(correlationID, err)
 		return fmt.Errorf("cannot subscribe to device %v: %w", deviceID, err)
 	}
-	_, _, err = s.store.LoadOrCreateSubscription(sub)
+	err = s.storeSubscribed(sub)
 	if err != nil {
+		s.withdrawPending(correlationID)
 		var errs []error
 		errs = append(errs, fmt.Errorf("cannot store subscription to DB: %w", err))
 		if err2 := cancelDeviceSubscription(ctx, s.tracerProvider, linkedAccount, linkedCloud, deviceID, sub.ID); err2 != nil {
@@ -120,7 +121,7 @@ func (s *SubscriptionManager) handleResourcesPublished(ctx context.Context, d Su
 				Interfaces:            link.Interfaces,
 				DeviceId:              link.DeviceID,
 				Anchor:                link.Anchor,
-				Policy:                &commands.Policy{BitFlags: commands.ToPolicyBitFlags(link.Policy.BitMask)},
+				Policy:                &commands.Policy{BitFlags: toPolicyBitFlags(link.Policy)},
 				Title:                 link.Title,
 				SupportedContentTypes: link.SupportedContentTypes,
 				EndpointInformations:  endpoints,

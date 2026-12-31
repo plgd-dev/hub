@@ -9,6 +9,14 @@ import (
 	raService "github.com/plgd-dev/hub/v2/resource-aggregate/service"
 )
 
+// toPolicyBitFlags returns the policy bit flags of the link; a link without policy has no flags.
+func toPolicyBitFlags(policy *schema.Policy) int32 {
+	if policy == nil {
+		return 0
+	}
+	return commands.ToPolicyBitFlags(policy.BitMask)
+}
+
 func publishResource(ctx context.Context, raClient raService.ResourceAggregateClient, link schema.ResourceLink, cmdMetadata *commands.CommandMetadata) error {
 	endpoints := make([]*commands.EndpointInformation, 0, 4)
 	for _, endpoint := range link.GetEndpoints() {
@@ -26,7 +34,7 @@ func publishResource(ctx context.Context, raClient raService.ResourceAggregateCl
 			Interfaces:            link.Interfaces,
 			DeviceId:              link.DeviceID,
 			Anchor:                link.Anchor,
-			Policy:                &commands.Policy{BitFlags: commands.ToPolicyBitFlags(link.Policy.BitMask)},
+			Policy:                &commands.Policy{BitFlags: toPolicyBitFlags(link.Policy)},
 			Title:                 link.Title,
 			SupportedContentTypes: link.SupportedContentTypes,
 			EndpointInformations:  endpoints,
