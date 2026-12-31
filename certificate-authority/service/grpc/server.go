@@ -29,6 +29,8 @@ type CertificateAuthorityServer struct {
 	crlServerAddress string
 
 	signer atomic.Pointer[Signer]
+
+	legacyRecords legacyRecords
 }
 
 func NewCertificateAuthorityServer(ownerClaim, hubID, crlServerAddress string, signerConfig SignerConfig, store store.Store, fileWatcher *fsnotify.Watcher, logger log.Logger) (*CertificateAuthorityServer, error) {
@@ -83,6 +85,7 @@ func NewCertificateAuthorityServer(ownerClaim, hubID, crlServerAddress string, s
 	}
 	s.onFileChangeFunc = s.onFileChange
 	fileWatcher.AddOnEventHandler(&s.onFileChangeFunc)
+	s.startLegacyRecordsMigration()
 
 	return s, nil
 }
@@ -106,6 +109,7 @@ func (s *CertificateAuthorityServer) initStore(issuerID string) error {
 }
 
 func (s *CertificateAuthorityServer) Close() {
+	s.stopLegacyRecordsMigration()
 	for _, ca := range s.signerConfig.caPoolArray {
 		if !ca.IsFile() {
 			continue

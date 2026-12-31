@@ -52,8 +52,8 @@ func TestIdentityCertificateSignerSign(t *testing.T) {
 						CommonName: "uuid:00000000-0000-0000-0000-000000000001",
 					},
 					ExtKeyUsage: []x509.ExtKeyUsage{
-						x509.ExtKeyUsageServerAuth,
 						x509.ExtKeyUsageClientAuth,
+						x509.ExtKeyUsageServerAuth,
 					},
 					UnknownExtKeyUsage: []asn1.ObjectIdentifier{ExtendedKeyUsage_IDENTITY_CERTIFICATE},
 				},

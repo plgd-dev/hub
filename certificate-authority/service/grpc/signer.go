@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"crypto/x509"
 	"errors"
+	"fmt"
 	"path"
 	"time"
 
@@ -133,11 +134,29 @@ func (s *Signer) prepareSigningRecord(ctx context.Context, template *x509.Certif
 		return nil, err
 	}
 	template.Subject = subject
+	// certificates are bound to the identity in the common name, subject alternative names are not issued
+	template.DNSNames = nil
+	template.IPAddresses = nil
+	template.URIs = nil
+	template.EmailAddresses = nil
 	owner, err := ownerToUUID(ctx, s.ownerClaim)
 	if err != nil {
 		return nil, err
 	}
+	if err = checkCanonicalOwner(owner); err != nil {
+		return nil, err
+	}
 	return toSigningRecord(owner, s.issuerID, template)
+}
+
+// checkCanonicalOwner refuses an owner which is a UUID in another form than the canonical one (lower case with
+// hyphens): the signing records of an owner are found by the owner as it is stored, so the ownership of a common name
+// could not be checked against all forms of the UUID.
+func checkCanonicalOwner(owner string) error {
+	if u, err := uuid.Parse(owner); err == nil && u.String() != owner {
+		return fmt.Errorf("owner %v is not a UUID in the canonical form", owner)
+	}
+	return nil
 }
 
 func (s *Signer) GetCertificate() *x509.Certificate {

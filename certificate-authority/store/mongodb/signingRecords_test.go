@@ -2,7 +2,9 @@ package mongodb_test
 
 import (
 	"context"
+	"errors"
 	"math/big"
+	"strings"
 	"testing"
 	"time"
 
@@ -11,6 +13,7 @@ import (
 	"github.com/plgd-dev/hub/v2/certificate-authority/test"
 	hubTest "github.com/plgd-dev/hub/v2/test"
 	"github.com/stretchr/testify/require"
+	"go.mongodb.org/mongo-driver/bson"
 )
 
 func constDate() time.Time {
@@ -485,4 +488,168 @@ func TestStoreLoadSigningRecords(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestStoreBackfillDeviceIDs(t *testing.T) {
+	s, cleanUpStore := test.NewMongoStore(t)
+	defer cleanUpStore()
+	ctx := context.Background()
+
+	deviceID := "9d017fad-2961-4fcc-94a9-1e1291a88ffd"
+	newRecord := func(id, commonName string) *store.SigningRecord {
+		return &store.SigningRecord{
+			Id:           id,
+			Owner:        "owner",
+			CommonName:   commonName,
+			PublicKey:    "publicKey",
+			CreationDate: time.Now().UnixNano(),
+			Credential: &pb.CredentialStatus{
+				CertificatePem: "certificate",
+				Date:           time.Now().UnixNano(),
+				ValidUntilDate: time.Now().Add(time.Hour).UnixNano(),
+				Serial:         big.NewInt(42).String(),
+				IssuerId:       "42424242-4242-4242-4242-424242424242",
+			},
+		}
+	}
+	// a record stored without the device ID, its common name is read as the UUID by consumers
+	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff1", "UUID:9D017FAD-2961-4FCC-94A9-1E1291A88FFD")))
+	// a record whose common name is not a UUID
+	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff2", "uuid:not-a-uuid")))
+	// a record whose common name contains the UUID after a text (read by iotivity-lite)
+	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff4", "device uuid:"+deviceID)))
+	// an expired record is not used by the ownership check: it stays a non-device record removed by the clean-up
+	expired := newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff3", "uuid:"+deviceID)
+	expired.Credential.ValidUntilDate = time.Now().Add(-time.Hour).UnixNano()
+	require.NoError(t, s.UpdateSigningRecord(ctx, expired))
+
+	deviceIDFromCommonName := func(commonName string) (string, bool) {
+		if strings.EqualFold(commonName, "uuid:"+deviceID) || commonName == "device uuid:"+deviceID {
+			return deviceID, true
+		}
+		return "", false
+	}
+	n, err := s.BackfillDeviceIDs(ctx, deviceIDFromCommonName)
+	require.NoError(t, err)
+	require.Equal(t, int64(2), n)
+	var found []string
+	err = s.LoadSigningRecords(ctx, "", &store.SigningRecordsQuery{DeviceIdFilter: []string{deviceID}}, func(sr *store.SigningRecord) error {
+		require.Equal(t, deviceID, sr.GetDeviceId())
+		found = append(found, sr.GetId())
+		return nil
+	})
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"9d017fad-2961-4fcc-94a9-1e1291a88ff1", "9d017fad-2961-4fcc-94a9-1e1291a88ff4"}, found)
+
+	// the records are not updated again
+	n, err = s.BackfillDeviceIDs(ctx, deviceIDFromCommonName)
+	require.NoError(t, err)
+	require.Equal(t, int64(0), n)
+
+	// the expired record is removed by the clean-up of non-device records
+	n, err = s.DeleteNonDeviceExpiredRecords(ctx, time.Now())
+	require.NoError(t, err)
+	require.Equal(t, int64(1), n)
+}
+
+func TestStoreLoadOwners(t *testing.T) {
+	s, cleanUpStore := test.NewMongoStore(t)
+	defer cleanUpStore()
+	ctx := context.Background()
+
+	ids := []string{"9d017fad-2961-4fcc-94a9-1e1291a88ff5", "9d017fad-2961-4fcc-94a9-1e1291a88ff6", "9d017fad-2961-4fcc-94a9-1e1291a88ff7"}
+	owners := []string{"owner", "9D017FAD-2961-4FCC-94A9-1E1291A88FFD", "owner"}
+	for i, id := range ids {
+		require.NoError(t, s.UpdateSigningRecord(ctx, &store.SigningRecord{
+			Id:           id,
+			Owner:        owners[i],
+			CommonName:   "commonName" + id,
+			PublicKey:    "publicKey",
+			CreationDate: time.Now().UnixNano(),
+			Credential: &pb.CredentialStatus{
+				CertificatePem: "certificate",
+				Date:           time.Now().UnixNano(),
+				ValidUntilDate: time.Now().Add(time.Hour).UnixNano(),
+				Serial:         big.NewInt(42).String(),
+				IssuerId:       "42424242-4242-4242-4242-424242424242",
+			},
+		}))
+	}
+	var got []string
+	err := s.LoadOwners(ctx, func(owner string) error {
+		got = append(got, owner)
+		return nil
+	})
+	require.NoError(t, err)
+	// every owner is returned once, in the stored spelling
+	require.ElementsMatch(t, []string{"owner", "9D017FAD-2961-4FCC-94A9-1E1291A88FFD"}, got)
+
+	// an error of the callback stops the loading
+	errStop := errors.New("stop")
+	err = s.LoadOwners(ctx, func(string) error {
+		return errStop
+	})
+	require.ErrorIs(t, err, errStop)
+}
+
+func TestStoreLoadUUIDCommonNameRecords(t *testing.T) {
+	s, cleanUpStore := test.NewMongoStore(t)
+	defer cleanUpStore()
+	ctx := context.Background()
+
+	newRecord := func(id, commonName string, validUntil time.Time) *store.SigningRecord {
+		return &store.SigningRecord{
+			Id:           id,
+			Owner:        "owner",
+			CommonName:   commonName,
+			PublicKey:    "publicKey",
+			CreationDate: time.Now().UnixNano(),
+			Credential: &pb.CredentialStatus{
+				CertificatePem: "certificate",
+				Date:           time.Now().UnixNano(),
+				ValidUntilDate: validUntil.UnixNano(),
+				Serial:         big.NewInt(42).String(),
+				IssuerId:       "42424242-4242-4242-4242-424242424242",
+			},
+		}
+	}
+	active := time.Now().Add(time.Hour)
+	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff8", "device UUID:x", active)))
+	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ff9", "not a device", active)))
+	require.NoError(t, s.UpdateSigningRecord(ctx, newRecord("9d017fad-2961-4fcc-94a9-1e1291a88ffa", "uuid:expired", time.Now().Add(-time.Hour))))
+
+	var got []string
+	err := s.LoadUUIDCommonNameRecords(ctx, func(sr *store.SigningRecord) error {
+		got = append(got, sr.GetId())
+		return nil
+	})
+	require.NoError(t, err)
+	// only the active records whose common name contains "uuid:" in any case
+	require.Equal(t, []string{"9d017fad-2961-4fcc-94a9-1e1291a88ff8"}, got)
+}
+
+func TestStoreLoadUUIDCommonNameRecordsDecodeError(t *testing.T) {
+	s, cleanUpStore := test.NewMongoStore(t)
+	defer cleanUpStore()
+	ctx := context.Background()
+
+	// an active record which cannot be decoded
+	_, err := s.Collection("signedCertificateRecords").InsertOne(ctx, bson.M{
+		"_id":                 "9d017fad-2961-4fcc-94a9-1e1291a88ff8",
+		store.OwnerKey:        "owner",
+		store.CommonNameKey:   "uuid:9d017fad-2961-4fcc-94a9-1e1291a88ff8",
+		store.CreationDateKey: "not a number",
+		store.CredentialKey: bson.M{
+			store.ValidUntilDateKey: time.Now().Add(time.Hour).UnixNano(),
+		},
+	})
+	require.NoError(t, err)
+
+	err = s.LoadUUIDCommonNameRecords(ctx, func(*store.SigningRecord) error {
+		return nil
+	})
+	// the loader does not end as if all records were visited
+	require.Error(t, err)
+	// the document can be found by the error
+	require.Contains(t, err.Error(), "9d017fad-2961-4fcc-94a9-1e1291a88ff8")
 }
