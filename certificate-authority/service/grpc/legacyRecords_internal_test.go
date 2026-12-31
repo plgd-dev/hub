@@ -206,13 +206,13 @@ func (s *failingLoadStore) LoadSigningRecords(ctx context.Context, owner string,
 
 func TestSignOwnershipLookupFails(t *testing.T) {
 	isOwnerLookup := func(owner string, q *store.SigningRecordsQuery) bool {
-		return owner != "" && len(q.IdFilter) == 0 && len(q.DeviceIdFilter) == 0 && len(q.CommonNameFilter) == 0
+		return owner != "" && len(q.GetIdFilter()) == 0 && len(q.GetDeviceIdFilter()) == 0 && len(q.GetCommonNameFilter()) == 0
 	}
 	isOtherReadingLookup := func(_ string, q *store.SigningRecordsQuery) bool {
-		return len(q.IdFilter) > 0
+		return len(q.GetIdFilter()) > 0
 	}
 	isDeviceIDLookup := func(owner string, q *store.SigningRecordsQuery) bool {
-		return owner == "" && len(q.DeviceIdFilter) > 0
+		return owner == "" && len(q.GetDeviceIdFilter()) > 0
 	}
 	lookups := map[string]func(string, *store.SigningRecordsQuery) bool{
 		"ownerUUID":    isOwnerLookup,
