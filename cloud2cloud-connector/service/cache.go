@@ -226,6 +226,8 @@ type LinkedAccountData struct {
 	devices *kitSync.Map
 	// refreshSem serializes refreshing of the tokens
 	refreshSem *semaphore.Weighted
+	// tokensNotStored is set when storing the refreshed tokens to the database failed (guarded by refreshSem)
+	tokensNotStored bool
 
 	mutex         sync.Mutex
 	linkedAccount store.LinkedAccount

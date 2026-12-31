@@ -136,30 +136,42 @@ func TestRefreshTokensOfDeletedLinkedAccount(t *testing.T) {
 	require.Nil(t, db.saved.Load())
 }
 
-func TestStoreRefreshedTokens(t *testing.T) {
+func TestRefreshTokensAreNotLost(t *testing.T) {
+	cloud := newTestLinkedCloud("cloud", "creator")
 	account := newTestLinkedAccount("account", "user")
-	newStore := func(db *savingDB) *Store {
-		s := &Store{cache: NewCache(), db: db}
-		s.cache.LoadOrCreateCloud(newTestLinkedCloud("cloud", "creator"))
-		_, _, err := s.cache.LoadOrCreateLinkedAccount(account)
-		require.NoError(t, err)
-		return s
+	account.Data = account.Data.SetOrigin(expire(account.Data.Origin()))
+	db := &savingDB{err: errors.New("test")}
+	s := &Store{cache: NewCache(), db: db}
+	s.cache.LoadOrCreateCloud(cloud)
+	_, _, err := s.cache.LoadOrCreateLinkedAccount(account)
+	require.NoError(t, err)
+	provider := &testOriginProvider{}
+	refresh := func() {
+		refreshed, errR := refreshTokens(context.Background(), noop.NewTracerProvider(), account, cloud, provider, s)
+		require.NoError(t, errR)
+		require.Equal(t, "new-origin", refreshed.Data.Origin().AccessToken.String())
 	}
-	refreshed := account
-	refreshed.Data = account.Data.SetOrigin(oauth2.Token{AccessToken: "new-origin"})
 
-	// the caller is canceled
-	db := &savingDB{}
+	// the database fails, the tokens are used from the cache
+	refresh()
+	refresh()
+	require.Nil(t, db.saved.Load())
+
+	// the tokens are stored when the database is available again, but only once
+	db.err = nil
+	refresh()
+	saved := db.saved.Swap(nil)
+	require.NotNil(t, saved)
+	require.Equal(t, "new-origin", saved.Data.Origin().AccessToken.String())
+	refresh()
+	require.Nil(t, db.saved.Load())
+
+	// the tokens are stored also when the caller is canceled
+	data, unlock, err := s.lockLinkedAccountTokens(context.Background(), "cloud", "account")
+	require.NoError(t, err)
+	defer unlock()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
-	require.NoError(t, newStore(db).storeRefreshedTokens(ctx, refreshed))
+	require.NoError(t, s.storeRefreshedTokens(ctx, data, data.LinkedAccount()))
 	require.NotNil(t, db.saved.Load())
-	require.Equal(t, refreshed.Data, db.saved.Load().Data)
-
-	// the database fails
-	s := newStore(&savingDB{err: errors.New("test")})
-	require.NoError(t, s.storeRefreshedTokens(context.Background(), refreshed))
-	cached, ok := s.LoadLinkedAccount("cloud", "account")
-	require.True(t, ok)
-	require.Equal(t, refreshed.Data, cached.Data)
 }

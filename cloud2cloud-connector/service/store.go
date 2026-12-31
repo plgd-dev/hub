@@ -92,17 +92,17 @@ func (s *Store) LoadLinkedAccount(cloudID, linkedAccountID string) (store.Linked
 	return linkedAccount.LinkedAccount(), true
 }
 
-// lockLinkedAccountTokens waits until nobody else refreshes the tokens of the linked account. The returned function
-// must be called when the tokens are stored.
-func (s *Store) lockLinkedAccountTokens(ctx context.Context, cloudID, linkedAccountID string) (func(), error) {
-	_, linkedAccount, err := s.cache.loadLinkedAccount(cloudID, linkedAccountID)
+// lockLinkedAccountTokens waits until nobody else refreshes the tokens of the linked account and returns its cached
+// data. The returned function must be called when the tokens are stored.
+func (s *Store) lockLinkedAccountTokens(ctx context.Context, cloudID, linkedAccountID string) (*LinkedAccountData, func(), error) {
+	_, data, err := s.cache.loadLinkedAccount(cloudID, linkedAccountID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if err = linkedAccount.refreshSem.Acquire(ctx, 1); err != nil {
-		return nil, err
+	if err = data.refreshSem.Acquire(ctx, 1); err != nil {
+		return nil, nil, err
 	}
-	return func() { linkedAccount.refreshSem.Release(1) }, nil
+	return data, func() { data.refreshSem.Release(1) }, nil
 }
 
 func (s *Store) LoadOrCreateLinkedAccount(ctx context.Context, linkedAccount store.LinkedAccount) (store.LinkedAccount, bool, error) {
@@ -122,14 +122,17 @@ func (s *Store) UpdateLinkedAccount(ctx context.Context, linkedAccount store.Lin
 }
 
 // storeRefreshedTokens stores the linked account with refreshed tokens. The previous refresh token cannot be used
-// again, so the tokens are stored also when the caller is canceled, and they are used even if the database fails.
-func (s *Store) storeRefreshedTokens(ctx context.Context, linkedAccount store.LinkedAccount) error {
+// again, so the tokens are stored also when the caller is canceled. If the database fails, they are used from the cache
+// and the next refreshTokens stores them. The tokens of the linked account must be locked.
+func (s *Store) storeRefreshedTokens(ctx context.Context, data *LinkedAccountData, linkedAccount store.LinkedAccount) error {
 	if err := s.cache.UpdateLinkedAccount(linkedAccount); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeRefreshedTokensTimeout)
 	defer cancel()
-	if err := s.db.UpdateLinkedAccount(ctx, linkedAccount); err != nil {
+	err := s.db.UpdateLinkedAccount(ctx, linkedAccount)
+	data.tokensNotStored = err != nil
+	if err != nil {
 		log.Errorf("cannot store refreshed tokens of linked account %v to the database: %w", linkedAccount.ID, err)
 	}
 	return nil

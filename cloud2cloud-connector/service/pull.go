@@ -376,7 +376,7 @@ type tokenRefresher interface {
 // linked account can be outdated: a refresh token can be used only once, and storing an outdated token would discard
 // the refreshed one.
 func refreshTokens(ctx context.Context, traceProvider trace.TracerProvider, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud, provider tokenRefresher, s *Store) (store.LinkedAccount, error) {
-	unlock, err := s.lockLinkedAccountTokens(ctx, linkedAccount.LinkedCloudID, linkedAccount.ID)
+	data, unlock, err := s.lockLinkedAccountTokens(ctx, linkedAccount.LinkedCloudID, linkedAccount.ID)
 	if err != nil {
 		return store.LinkedAccount{}, fmt.Errorf("cannot refresh tokens: %w", err)
 	}
@@ -384,6 +384,11 @@ func refreshTokens(ctx context.Context, traceProvider trace.TracerProvider, link
 	linkedAccount, ok := s.LoadLinkedAccount(linkedAccount.LinkedCloudID, linkedAccount.ID)
 	if !ok {
 		return store.LinkedAccount{}, errors.New("cannot refresh tokens: linked account not found")
+	}
+	if data.tokensNotStored {
+		if err = s.storeRefreshedTokens(ctx, data, linkedAccount); err != nil {
+			return store.LinkedAccount{}, fmt.Errorf("cannot store refreshed tokens: %w", err)
+		}
 	}
 
 	if !linkedAccount.Data.Origin().IsValidAccessToken() {
@@ -393,7 +398,7 @@ func refreshTokens(ctx context.Context, traceProvider trace.TracerProvider, link
 		}
 		linkedAccount.Data = linkedAccount.Data.SetOrigin(*originToken)
 		// stored before the target token is refreshed, which can fail
-		if err = s.storeRefreshedTokens(ctx, linkedAccount); err != nil {
+		if err = s.storeRefreshedTokens(ctx, data, linkedAccount); err != nil {
 			return store.LinkedAccount{}, fmt.Errorf("cannot store refreshed origin cloud token: %w", err)
 		}
 	}
@@ -405,7 +410,7 @@ func refreshTokens(ctx context.Context, traceProvider trace.TracerProvider, link
 	}
 	if targetRefreshed {
 		linkedAccount.Data = linkedAccount.Data.SetTarget(targetToken)
-		if err = s.storeRefreshedTokens(ctx, linkedAccount); err != nil {
+		if err = s.storeRefreshedTokens(ctx, data, linkedAccount); err != nil {
 			return store.LinkedAccount{}, fmt.Errorf("cannot store refreshed target cloud token: %w", err)
 		}
 	}
