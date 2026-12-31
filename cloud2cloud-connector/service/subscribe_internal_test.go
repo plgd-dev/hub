@@ -86,3 +86,44 @@ func TestStoreSubscribedDuplicate(t *testing.T) {
 	_, ok = rh.store.LoadSubscription("sub")
 	require.True(t, ok)
 }
+
+func TestStoreSubscribedCollidingID(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	// the linked cloud returns the ID of the stored subscription "sub" of another linked account
+	sub := Subscription{
+		ID:              "sub",
+		Type:            Type_Devices,
+		LinkedAccountID: "attackerAccount",
+		LinkedCloudID:   "cloud",
+		SigningSecret:   testSigningSecret,
+		CorrelationID:   "pending",
+	}
+	rh.subManager.cache.LoadOrStore("pending", cache.NewElement(SubscriptionData{subscription: sub}, time.Now().Add(time.Minute), nil))
+	// the caller cancels the subscription
+	require.Error(t, rh.subManager.storeSubscribed(sub))
+	require.Nil(t, rh.subManager.cache.Load("pending"))
+	stored, ok := rh.store.LoadSubscription("sub")
+	require.True(t, ok)
+	require.Equal(t, "corr", stored.subscription.CorrelationID)
+}
+
+func TestBindSubscriptionCollidingID(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	// the first event of a pending subscription carries the ID of the stored subscription "sub" of another linked
+	// account
+	sub := Subscription{
+		Type:            Type_Devices,
+		LinkedAccountID: "attackerAccount",
+		LinkedCloudID:   "cloud",
+		SigningSecret:   testSigningSecret,
+		CorrelationID:   "pending",
+	}
+	subData := SubscriptionData{subscription: sub}
+	rh.subManager.cache.LoadOrStore("pending", cache.NewElement(subData, time.Now().Add(time.Minute), nil))
+	_, err := rh.subManager.bindSubscription(subData, "sub", "pending")
+	require.Error(t, err)
+	require.Nil(t, rh.subManager.cache.Load("pending"))
+	stored, ok := rh.store.LoadSubscription("sub")
+	require.True(t, ok)
+	require.Equal(t, "corr", stored.subscription.CorrelationID)
+}

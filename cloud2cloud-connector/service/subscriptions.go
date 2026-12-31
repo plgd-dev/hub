@@ -231,7 +231,8 @@ func (s *SubscriptionManager) bindSubscription(subData SubscriptionData, subscri
 	if err != nil {
 		return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: %w", correlationID, subscriptionID, err)
 	}
-	if loaded && newSubscription.subscription.ID != subscriptionID {
+	// a loaded subscription is another subscription: of the same target, or another one with the same ID
+	if loaded && newSubscription.subscription.CorrelationID != correlationID {
 		return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: duplicit subscription(CorrelationID %v, ID: %v)",
 			correlationID, subscriptionID, newSubscription.subscription.CorrelationID, newSubscription.subscription.ID)
 	}
@@ -257,8 +258,9 @@ func (s *SubscriptionManager) storeSubscribed(sub Subscription) error {
 	if err != nil {
 		return err
 	}
-	if loaded && stored.subscription.ID != sub.ID {
-		// another subscription of the same target was bound meanwhile, the caller cancels this one
+	if loaded && stored.subscription.CorrelationID != sub.CorrelationID {
+		// another subscription of the same target was bound meanwhile, or another subscription has the same ID; the
+		// caller cancels this one
 		return fmt.Errorf("subscription(CorrelationID: %v, ID: %v) duplicates subscription(CorrelationID: %v, ID: %v)",
 			sub.CorrelationID, sub.ID, stored.subscription.CorrelationID, stored.subscription.ID)
 	}
