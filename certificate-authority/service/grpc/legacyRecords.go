@@ -18,8 +18,11 @@ var errOwnershipNotVerified = errors.New("the ownership of the device cannot be 
 // errOwnershipLookup is returned when the signing records cannot be loaded to verify the ownership of the device.
 var errOwnershipLookup = errors.New("the ownership of the device cannot be verified")
 
-// the intervals of the retries of a failed migration (variables for tests)
+// variables for tests
 var (
+	// the longest time for which the start of the service waits for the migration
+	legacyRecordsStartWait = 3 * time.Second
+	// the intervals of the retries of a failed migration
 	legacyRecordsMinRetryInterval = 10 * time.Second
 	legacyRecordsMaxRetryInterval = 10 * time.Minute
 )
@@ -106,35 +109,39 @@ func (s *CertificateAuthorityServer) migrateLegacyRecords(ctx context.Context) e
 	return nil
 }
 
-// startLegacyRecordsMigration migrates the records. If the migration fails, the service keeps running (e.g. an invalid
-// record or a timeout on a large table must not stop it) and the migration is retried in the background.
+// startLegacyRecordsMigration migrates the records in the background and retries the migration until it succeeds. The
+// service keeps running meanwhile (e.g. an invalid record or a large table must not stop it), only the start waits a
+// limited time for the first attempt, so a small table is usually migrated before the first request.
 func (s *CertificateAuthorityServer) startLegacyRecordsMigration() {
 	ctx, cancel := context.WithCancel(context.Background())
 	s.legacyRecords.cancel = cancel
-	err := s.migrateLegacyRecords(ctx)
-	if err == nil {
-		return
-	}
-	s.logger.Errorf("cannot migrate the signing records, certificates with the UUID of a device are not signed until the migration succeeds: %v", err)
+	firstAttemptDone := make(chan struct{})
 	s.legacyRecords.wg.Add(1)
 	go func() {
 		defer s.legacyRecords.wg.Done()
+		err := s.migrateLegacyRecords(ctx)
+		close(firstAttemptDone)
 		interval := legacyRecordsMinRetryInterval
-		for {
+		for err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			s.logger.Errorf("cannot migrate the signing records, certificates with the UUID of a device are not signed until the migration succeeds: %v", err)
 			select {
 			case <-ctx.Done():
 				return
 			case <-time.After(interval):
 			}
-			errM := s.migrateLegacyRecords(ctx)
-			if errM == nil {
-				s.logger.Infof("the signing records were migrated")
-				return
-			}
-			s.logger.Errorf("cannot migrate the signing records: %v", errM)
 			interval = min(interval*2, legacyRecordsMaxRetryInterval)
+			err = s.migrateLegacyRecords(ctx)
 		}
+		s.logger.Debugf("the signing records were migrated")
 	}()
+	select {
+	case <-firstAttemptDone:
+	case <-time.After(legacyRecordsStartWait):
+		s.logger.Infof("the signing records are still being migrated, certificates with the UUID of a device are not signed until the migration succeeds")
+	}
 }
 
 func (s *CertificateAuthorityServer) stopLegacyRecordsMigration() {

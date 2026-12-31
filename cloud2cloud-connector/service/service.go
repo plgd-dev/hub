@@ -166,7 +166,7 @@ func newResourceAggregateClient(config ResourceAggregateConfig, fileWatcher *fsn
 	return raClient, fl.ToFunction(), nil
 }
 
-func newDevicesSubscription(ctx context.Context, config Config, raClient raService.ResourceAggregateClient, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) (*DevicesSubscription, func(), error) {
+func newDevicesSubscription(ctx context.Context, config Config, raClient raService.ResourceAggregateClient, store *Store, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) (*DevicesSubscription, func(), error) {
 	var fl fn.FuncList
 
 	grpcClient, closeGrpcClient, err := newGrpcGatewayClient(config.Clients.GrpcGateway, fileWatcher, logger, tracerProvider)
@@ -182,7 +182,7 @@ func newDevicesSubscription(ctx context.Context, config Config, raClient raServi
 	}
 	fl.AddFunc(closeSub)
 
-	devicesSubscription := NewDevicesSubscription(ctx, tracerProvider, grpcClient, raClient, sub, config.Clients.Subscription.HTTP.ReconnectInterval)
+	devicesSubscription := NewDevicesSubscription(ctx, tracerProvider, store, grpcClient, raClient, sub, config.Clients.Subscription.HTTP.ReconnectInterval)
 	return devicesSubscription, fl.ToFunction(), nil
 }
 
@@ -216,7 +216,13 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 		return nil, fmt.Errorf("cannot create to resource aggregate client: %w", err)
 	}
 	listener.AddCloseFunc(closeRaClient)
-	devicesSubscription, closeDevSub, err := newDevicesSubscription(ctx, config, raClient, fileWatcher, logger, tracerProvider)
+	store, closeStore, err := newStore(ctx, config.Clients.Storage.MongoDB, fileWatcher, logger, tracerProvider)
+	if err != nil {
+		cleanUp.Execute()
+		return nil, fmt.Errorf("cannot create store: %w", err)
+	}
+	listener.AddCloseFunc(closeStore)
+	devicesSubscription, closeDevSub, err := newDevicesSubscription(ctx, config, raClient, store, fileWatcher, logger, tracerProvider)
 	if err != nil {
 		cleanUp.Execute()
 		return nil, fmt.Errorf("cannot create devices subscription subscriber: %w", err)
@@ -232,13 +238,6 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 		return nil, fmt.Errorf("cannot create identity-store client: %w", err)
 	}
 	listener.AddCloseFunc(closeIsClient)
-
-	store, closeStore, err := newStore(ctx, config.Clients.Storage.MongoDB, fileWatcher, logger, tracerProvider)
-	if err != nil {
-		cleanUp.Execute()
-		return nil, fmt.Errorf("cannot create store: %w", err)
-	}
-	listener.AddCloseFunc(closeStore)
 
 	validator, err := validator.New(ctx, toValidator(config.APIs.HTTP.Authorization.Config), fileWatcher, logger, tracerProvider)
 	if err != nil {

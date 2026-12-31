@@ -368,29 +368,45 @@ func (p *pullDevicesHandler) getDevicesWithResourceValues(ctx context.Context, l
 	return errors.Join(errs...)
 }
 
-func refreshTokens(ctx context.Context, traceProvider trace.TracerProvider, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud, provider *oauth2.PlgdProvider, s *Store) (store.LinkedAccount, error) {
+type tokenRefresher interface {
+	Refresh(ctx context.Context, refreshToken string) (*oauth2.Token, error)
+}
+
+// refreshTokens returns the linked account with valid tokens. The tokens are taken from the store because the given
+// linked account can be outdated: a refresh token can be used only once, and storing an outdated token would discard
+// the refreshed one.
+func refreshTokens(ctx context.Context, traceProvider trace.TracerProvider, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud, provider tokenRefresher, s *Store) (store.LinkedAccount, error) {
+	unlock, err := s.lockLinkedAccountTokens(ctx, linkedAccount.LinkedCloudID, linkedAccount.ID)
+	if err != nil {
+		return store.LinkedAccount{}, fmt.Errorf("cannot refresh tokens: %w", err)
+	}
+	defer unlock()
+	linkedAccount, ok := s.LoadLinkedAccount(linkedAccount.LinkedCloudID, linkedAccount.ID)
+	if !ok {
+		return store.LinkedAccount{}, errors.New("cannot refresh tokens: linked account not found")
+	}
+
 	if !linkedAccount.Data.Origin().IsValidAccessToken() {
-		originToken, err := provider.Refresh(ctx, linkedAccount.Data.Origin().RefreshToken)
-		if err != nil {
-			return store.LinkedAccount{}, fmt.Errorf("cannot refresh origin cloud token: %w", err)
+		originToken, errR := provider.Refresh(ctx, linkedAccount.Data.Origin().RefreshToken)
+		if errR != nil {
+			return store.LinkedAccount{}, fmt.Errorf("cannot refresh origin cloud token: %w", errR)
 		}
 		linkedAccount.Data = linkedAccount.Data.SetOrigin(*originToken)
+		// stored before the target token is refreshed, which can fail
+		if err = s.UpdateLinkedAccount(ctx, linkedAccount); err != nil {
+			return store.LinkedAccount{}, fmt.Errorf("cannot store refreshed origin cloud token: %w", err)
+		}
 	}
 
 	ctx = linkedCloud.CtxWithHTTPClient(ctx, traceProvider)
-	oauthCfg := linkedCloud.OAuth
-	if oauthCfg.RedirectURL == "" {
-		oauthCfg.RedirectURL = provider.Config.RedirectURL
-	}
 	targetToken, targetRefreshed, err := linkedAccount.Data.Target().Refresh(ctx, linkedCloud.OAuth.ToDefaultOAuth2())
 	if err != nil {
 		return store.LinkedAccount{}, fmt.Errorf("cannot refresh target cloud token: %w", err)
 	}
-
-	linkedAccount.Data = linkedAccount.Data.SetTarget(targetToken)
 	if targetRefreshed {
+		linkedAccount.Data = linkedAccount.Data.SetTarget(targetToken)
 		if err = s.UpdateLinkedAccount(ctx, linkedAccount); err != nil {
-			return store.LinkedAccount{}, fmt.Errorf("cannot store updated linked linkedAccount: %w", err)
+			return store.LinkedAccount{}, fmt.Errorf("cannot store refreshed target cloud token: %w", err)
 		}
 	}
 	return linkedAccount, nil

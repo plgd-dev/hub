@@ -68,6 +68,13 @@ func cancelLinkedAccountSubscription(ctx context.Context, traceProvider trace.Tr
 	wg.Wait()
 }
 
+// deletePendingCommandsSubscriptions stops processing of the pending commands with the tokens of the deleted account.
+func (rh *RequestHandler) deletePendingCommandsSubscriptions(linkedAccountID string) {
+	if err := rh.subManager.devicesSubscription.DeleteLinkedAccount(linkedAccountID); err != nil {
+		log.Errorf("cannot delete pending commands subscriptions of linked account %v: %w", linkedAccountID, err)
+	}
+}
+
 func (rh *RequestHandler) deleteLinkedAccount(r *http.Request) (int, error) {
 	vars := mux.Vars(r)
 	cloudID := vars[cloudIDKey]
@@ -86,6 +93,8 @@ func (rh *RequestHandler) deleteLinkedAccount(r *http.Request) (int, error) {
 	}
 
 	linkedAccount, err := rh.store.PullOutLinkedAccount(r.Context(), cloudID, accountID)
+	// also on error: the account is not used anymore, even if it cannot be removed from the database
+	rh.deletePendingCommandsSubscriptions(accountID)
 	if err != nil {
 		return http.StatusBadRequest, fmt.Errorf("cannot load linked account: %w", err)
 	}

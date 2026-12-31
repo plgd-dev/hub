@@ -1,0 +1,133 @@
+package service
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
+	"github.com/plgd-dev/hub/v2/pkg/security/oauth2"
+	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace/noop"
+)
+
+// testOriginProvider refreshes the origin token.
+type testOriginProvider struct {
+	used sync.Map
+}
+
+func (p *testOriginProvider) Refresh(_ context.Context, refreshToken string) (*oauth2.Token, error) {
+	if _, used := p.used.LoadOrStore(refreshToken, true); used {
+		return nil, errors.New("refresh token was already used")
+	}
+	return &oauth2.Token{AccessToken: "new-origin", RefreshToken: "new-origin-refresh", Expiry: time.Now().Add(time.Hour)}, nil
+}
+
+// savingDB keeps the last stored linked account.
+type savingDB struct {
+	testDB
+	saved atomic.Pointer[store.LinkedAccount]
+}
+
+func (d *savingDB) UpdateLinkedAccount(_ context.Context, l store.LinkedAccount) error {
+	d.saved.Store(&l)
+	return nil
+}
+
+func expire(token oauth2.Token) oauth2.Token {
+	token.Expiry = time.Now().Add(-time.Hour)
+	return token
+}
+
+func TestRefreshTokens(t *testing.T) {
+	tests := []struct {
+		name          string
+		originExpired bool
+		targetExpired bool
+		targetFails   bool
+		wantErr       bool
+		wantOrigin    string // stored, empty if nothing is stored
+		wantTarget    string
+	}{
+		{name: "valid tokens"},
+		{name: "origin", originExpired: true, wantOrigin: "new-origin", wantTarget: testTargetAccessToken},
+		{name: "target", targetExpired: true, wantOrigin: testOriginAccessToken, wantTarget: "new-target"},
+		{name: "both", originExpired: true, targetExpired: true, wantOrigin: "new-origin", wantTarget: "new-target"},
+		{name: "both, target fails", originExpired: true, targetExpired: true, targetFails: true, wantErr: true, wantOrigin: "new-origin", wantTarget: testTargetAccessToken},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				if tt.targetFails {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				w.Header().Set("Content-Type", "application/json")
+				_, _ = w.Write([]byte(`{"access_token":"new-target","refresh_token":"new-target-refresh","token_type":"bearer","expires_in":3600}`))
+			}))
+			defer target.Close()
+
+			cloud := newTestLinkedCloud("cloud", "creator")
+			cloud.OAuth.TokenURL = target.URL
+			account := newTestLinkedAccount("account", "user")
+			if tt.originExpired {
+				account.Data = account.Data.SetOrigin(expire(account.Data.Origin()))
+			}
+			if tt.targetExpired {
+				account.Data = account.Data.SetTarget(expire(account.Data.Target()))
+			}
+			db := &savingDB{}
+			s := &Store{cache: NewCache(), db: db}
+			s.cache.LoadOrCreateCloud(cloud)
+			_, _, err := s.cache.LoadOrCreateLinkedAccount(account)
+			require.NoError(t, err)
+			provider := &testOriginProvider{}
+
+			// all callers hold the same outdated account, a refresh token can be used only once
+			var wg sync.WaitGroup
+			errs := make([]error, 4)
+			for i := range errs {
+				wg.Add(1)
+				go func() {
+					defer wg.Done()
+					_, errs[i] = refreshTokens(context.Background(), noop.NewTracerProvider(), account, cloud, provider, s)
+				}()
+			}
+			wg.Wait()
+			for _, err := range errs {
+				if tt.wantErr {
+					require.Error(t, err)
+				} else {
+					require.NoError(t, err)
+				}
+			}
+
+			saved := db.saved.Load()
+			if tt.wantOrigin == "" {
+				require.Nil(t, saved)
+				return
+			}
+			require.NotNil(t, saved)
+			require.Equal(t, tt.wantOrigin, saved.Data.Origin().AccessToken.String())
+			require.Equal(t, tt.wantTarget, saved.Data.Target().AccessToken.String())
+			cached, ok := s.LoadLinkedAccount("cloud", "account")
+			require.True(t, ok)
+			require.Equal(t, saved.Data, cached.Data)
+		})
+	}
+}
+
+func TestRefreshTokensOfDeletedLinkedAccount(t *testing.T) {
+	db := &savingDB{}
+	s := &Store{cache: NewCache(), db: db}
+	cloud := newTestLinkedCloud("cloud", "creator")
+	s.cache.LoadOrCreateCloud(cloud)
+	_, err := refreshTokens(context.Background(), noop.NewTracerProvider(), newTestLinkedAccount("account", "user"), cloud, nil, s)
+	require.Error(t, err)
+	require.Nil(t, db.saved.Load())
+}

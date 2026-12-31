@@ -133,7 +133,7 @@ func TestPullDevicesDoesNotSubscribeToForeignDevices(t *testing.T) {
 	p := &pullDevicesHandler{
 		isClient: isClient,
 		// the subscriber is nil, so the test panics if a subscription is created
-		devicesSubscription: NewDevicesSubscription(context.Background(), nil, nil, nil, nil, 0),
+		devicesSubscription: NewDevicesSubscription(context.Background(), nil, nil, nil, nil, nil, 0),
 	}
 	devices := []RetrieveDeviceWithLinksResponse{
 		{Device: Device{Device: device.Device{ID: "*"}, Status: "online"}},

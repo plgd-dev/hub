@@ -89,6 +89,19 @@ func (s *Store) LoadLinkedAccount(cloudID, linkedAccountID string) (store.Linked
 	return linkedAccount.LinkedAccount(), true
 }
 
+// lockLinkedAccountTokens waits until nobody else refreshes the tokens of the linked account. The returned function
+// must be called when the tokens are stored.
+func (s *Store) lockLinkedAccountTokens(ctx context.Context, cloudID, linkedAccountID string) (func(), error) {
+	_, linkedAccount, err := s.cache.loadLinkedAccount(cloudID, linkedAccountID)
+	if err != nil {
+		return nil, err
+	}
+	if err = linkedAccount.refreshSem.Acquire(ctx, 1); err != nil {
+		return nil, err
+	}
+	return func() { linkedAccount.refreshSem.Release(1) }, nil
+}
+
 func (s *Store) LoadOrCreateLinkedAccount(ctx context.Context, linkedAccount store.LinkedAccount) (store.LinkedAccount, bool, error) {
 	err := s.db.InsertLinkedAccount(ctx, linkedAccount)
 	if err != nil {

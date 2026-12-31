@@ -6,6 +6,7 @@ import (
 
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
 	kitSync "github.com/plgd-dev/kit/v2/sync"
+	"golang.org/x/sync/semaphore"
 )
 
 // linkedAccountView is a linked account without tokens.
@@ -223,6 +224,8 @@ func (d *DeviceData) DumpTasks(linkedCloud store.LinkedCloud, linkedAccount stor
 
 type LinkedAccountData struct {
 	devices *kitSync.Map
+	// refreshSem serializes refreshing of the tokens
+	refreshSem *semaphore.Weighted
 
 	mutex         sync.Mutex
 	linkedAccount store.LinkedAccount
@@ -234,6 +237,7 @@ func NewLinkedAccountData(linkedAccount store.LinkedAccount) *LinkedAccountData 
 	return &LinkedAccountData{
 		linkedAccount: linkedAccount,
 		devices:       kitSync.NewMap(),
+		refreshSem:    semaphore.NewWeighted(1),
 	}
 }
 
@@ -451,7 +455,7 @@ func (s *Cache) LoadSubscription(id string) (SubscriptionData, bool) {
 	cloud, linkedAccount, err := s.loadLinkedAccount(sub.LinkedCloudID, sub.LinkedAccountID)
 	if err != nil {
 		s.subscriptionsByID.Delete(sub.ID)
-		return SubscriptionData{}, ok
+		return SubscriptionData{}, false
 	}
 	return SubscriptionData{
 		linkedAccount: linkedAccount.LinkedAccount(),
