@@ -4,9 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync/atomic"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
 	grpcClient "github.com/plgd-dev/hub/v2/grpc-gateway/client"
 	"github.com/plgd-dev/hub/v2/grpc-gateway/pb"
@@ -83,7 +85,33 @@ func getKey(userID, deviceID string) string {
 	return userID + "." + deviceID
 }
 
+// validateDeviceSubscription checks that the device ID and the owner can be used to build the subject of the subscription.
+func validateDeviceSubscription(deviceID, owner string) error {
+	if err := validateDeviceID(deviceID); err != nil {
+		return err
+	}
+	if owner == "" || owner == "*" {
+		return fmt.Errorf("invalid owner %q", owner)
+	}
+	return nil
+}
+
+// validateDeviceID checks that the device ID received from a linked cloud is a valid non-nil UUID.
+func validateDeviceID(deviceID string) error {
+	id, err := uuid.Parse(deviceID)
+	if err != nil {
+		return fmt.Errorf("invalid device ID %q: %w", deviceID, err)
+	}
+	if id == uuid.Nil || !strings.EqualFold(id.String(), deviceID) {
+		return fmt.Errorf("invalid device ID %q", deviceID)
+	}
+	return nil
+}
+
 func (c *DevicesSubscription) Add(ctx context.Context, deviceID string, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud) error {
+	if err := validateDeviceSubscription(deviceID, linkedAccount.UserID); err != nil {
+		return fmt.Errorf("cannot create device pending subscription: %w", err)
+	}
 	var s atomic.Value
 	key := getKey(linkedAccount.UserID, deviceID)
 	_, loaded := c.data.LoadOrStore(key, &s)
@@ -94,7 +122,7 @@ func (c *DevicesSubscription) Add(ctx context.Context, deviceID string, linkedAc
 		return kitNetGrpc.CtxWithToken(c.ctx, linkedAccount.Data.Origin().AccessToken.String()), func() {
 			// no-op
 		}
-	}, "*", deviceID, func() func() (when time.Time, err error) {
+	}, linkedAccount.UserID, deviceID, func() func() (when time.Time, err error) {
 		var count uint64
 		delayFn := pkgTime.GetRandomDelayGenerator(c.reconnectInterval / 4)
 		return func() (when time.Time, err error) {

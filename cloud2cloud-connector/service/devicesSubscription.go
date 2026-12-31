@@ -50,11 +50,12 @@ func (s *SubscriptionManager) SubscribeToDevices(ctx context.Context, linkedAcco
 	}
 	sub.ID, err = s.subscribeToDevices(ctx, linkedAccount, linkedCloud, correlationID, signingSecret)
 	if err != nil {
-		s.cache.Delete(correlationID)
+		s.abortPending(correlationID, err)
 		return fmt.Errorf("cannot subscribe to devices for %v: %w", linkedAccount.ID, err)
 	}
-	_, _, err = s.store.LoadOrCreateSubscription(sub)
+	err = s.storeSubscribed(sub)
 	if err != nil {
+		s.withdrawPending(correlationID)
 		var errs []error
 		errs = append(errs, fmt.Errorf("cannot store subscription to DB: %w", err))
 		if err2 := cancelDevicesSubscription(ctx, s.tracerProvider, linkedAccount, linkedCloud, sub.ID); err2 != nil {
@@ -91,6 +92,10 @@ func cancelDevicesSubscription(ctx context.Context, tracerProvider trace.TracerP
 func (s *SubscriptionManager) handleDevicesRegistered(ctx context.Context, d SubscriptionData, devices events.DevicesRegistered) error {
 	var errs []error
 	for _, device := range devices {
+		if err := validateDeviceID(device.ID); err != nil {
+			errs = append(errs, err)
+			continue
+		}
 		_, err := s.isClient.AddDevice(ctx, &pbIS.AddDeviceRequest{
 			DeviceId: device.ID,
 		})

@@ -2,9 +2,12 @@ package service
 
 import (
 	"context"
+	"crypto/hmac"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/plgd-dev/go-coap/v3/pkg/cache"
@@ -46,6 +49,28 @@ type Subscription struct {
 	CorrelationID   string
 }
 
+// String returns a description of the subscription without the signing secret, so it is never written to logs or responses.
+func (s Subscription) String() string {
+	return fmt.Sprintf("Subscription(ID: %v, Type: %v, LinkedAccountID: %v, LinkedCloudID: %v, DeviceID: %v, Href: %v, CorrelationID: %v)",
+		s.ID, s.Type, s.LinkedAccountID, s.LinkedCloudID, s.DeviceID, s.Href, s.CorrelationID)
+}
+
+// GoString hides the signing secret also for the %#v verb.
+func (s Subscription) GoString() string {
+	return s.String()
+}
+
+// verifyEventSignature checks the signature of the event in constant time.
+func verifyEventSignature(signingSecret string, header events.EventHeader, body []byte) bool {
+	calcEventSignature := events.CalculateEventSignature(signingSecret,
+		header.ContentType,
+		header.EventType,
+		header.ID,
+		header.SequenceNumber,
+		header.EventTimestamp, body)
+	return hmac.Equal([]byte(header.EventSignature), []byte(calcEventSignature))
+}
+
 type SubscriptionManager struct {
 	eventsURL           string
 	store               *Store
@@ -56,6 +81,8 @@ type SubscriptionManager struct {
 	provider            *oauth2.PlgdProvider
 	triggerTask         OnTaskTrigger
 	tracerProvider      trace.TracerProvider
+	// pendingLock serializes binding of a pending subscription with its withdrawal
+	pendingLock sync.Mutex
 }
 
 func NewSubscriptionManager(
@@ -113,7 +140,7 @@ func subscribe(ctx context.Context, tracerProvider trace.TracerProvider, href, c
 		}()
 		errW := json.WriteTo(w, reqBody)
 		if errW != nil {
-			log.Errorf("cannot encode %+v to json: %w", reqBody, errW)
+			log.Errorf("cannot encode subscription request to json: %w", errW)
 		}
 	}()
 	httpResp, err := client.Do(req)
@@ -128,12 +155,19 @@ func subscribe(ctx context.Context, tracerProvider trace.TracerProvider, href, c
 	if httpResp.StatusCode != http.StatusOK && httpResp.StatusCode != http.StatusCreated {
 		return resp, fmt.Errorf("unexpected statusCode %v", httpResp.StatusCode)
 	}
-	err = json.ReadFrom(httpResp.Body, &resp)
+	err = json.ReadFrom(io.LimitReader(httpResp.Body, maxLinkedCloudResponseBodySize), &resp)
 	if err != nil {
-		return resp, fmt.Errorf("cannot device response: %w", err)
+		return resp, fmt.Errorf("%w: %w", errSubscriptionIDUnknown, err)
+	}
+	if resp.SubscriptionID == "" {
+		return resp, errSubscriptionIDUnknown
 	}
 	return resp, nil
 }
+
+// errSubscriptionIDUnknown is returned when the linked cloud accepted the subscription, but its ID cannot be read from
+// the response. The subscription cannot be canceled without its ID.
+var errSubscriptionIDUnknown = errors.New("the linked cloud accepted the subscription, but its ID cannot be read from the response")
 
 func cancelSubscription(ctx context.Context, tracerProvider trace.TracerProvider, href string, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud) error {
 	client := linkedCloud.GetHTTPClient(tracerProvider)
@@ -163,48 +197,111 @@ func cancelSubscription(ctx context.Context, tracerProvider trace.TracerProvider
 	return nil
 }
 
-func (s *SubscriptionManager) getSubscriptionData(subscriptionID, correlationID string) (SubscriptionData, error) {
-	data := s.cache.Load(correlationID)
-	if data != nil {
-		subData := data.Data()
-		subData.subscription.ID = subscriptionID
-		newSubscription, loaded, err := s.store.LoadOrCreateSubscription(subData.subscription)
-		s.cache.Delete(correlationID)
-		if err != nil {
-			return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: %w", correlationID, subscriptionID, err)
-		}
-		if loaded && newSubscription.subscription.ID != subscriptionID {
-			return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: duplicit subscription(CorrelationID %v, ID: %v)",
-				subscriptionID, subscriptionID, newSubscription.subscription.CorrelationID, newSubscription.subscription.ID)
-		}
-		subData.subscription = newSubscription.subscription
-		return subData, nil
+// lookupSubscriptionData returns the data of the subscription without changing any state. pending is true for a
+// subscription that waits for its first event, its ID is bound by bindSubscription after the event is verified.
+func (s *SubscriptionManager) lookupSubscriptionData(subscriptionID, correlationID string) (subData SubscriptionData, pending bool, err error) {
+	if data := s.cache.Load(correlationID); data != nil {
+		return data.Data(), true, nil
 	}
-	newSubscription, ok := s.store.LoadSubscription(subscriptionID)
+	subData, ok := s.store.LoadSubscription(subscriptionID)
 	if !ok {
-		return SubscriptionData{}, fmt.Errorf("cannot load subscription(CorrelationID: %v, ID: %v) from DB: not found",
+		return SubscriptionData{}, false, fmt.Errorf("cannot load subscription(CorrelationID: %v, ID: %v) from DB: not found",
 			correlationID, subscriptionID)
 	}
+	return subData, false, nil
+}
+
+// bindSubscription stores the ID of a pending subscription, received with its first verified event.
+// The pending entry is kept until the subscription is stored, so an event received concurrently finds the subscription
+// either pending or stored. A subscription withdrawn while its first event was received is not bound.
+func (s *SubscriptionManager) bindSubscription(subData SubscriptionData, subscriptionID, correlationID string) (SubscriptionData, error) {
+	s.pendingLock.Lock()
+	defer s.pendingLock.Unlock()
+	if s.cache.Load(correlationID) == nil {
+		// bound by an event received concurrently, or withdrawn
+		bound, ok := s.store.LoadSubscription(subscriptionID)
+		if !ok || bound.subscription.CorrelationID != correlationID {
+			return SubscriptionData{}, fmt.Errorf("cannot bind subscription(CorrelationID: %v, ID: %v): not pending anymore", correlationID, subscriptionID)
+		}
+		return bound, nil
+	}
+	subData.subscription.ID = subscriptionID
+	newSubscription, loaded, err := s.store.LoadOrCreateSubscription(subData.subscription)
+	s.cache.Delete(correlationID)
+	if err != nil {
+		return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: %w", correlationID, subscriptionID, err)
+	}
+	// a loaded subscription is another subscription: of the same target, or another one with the same ID
+	if loaded && newSubscription.subscription.CorrelationID != correlationID {
+		return SubscriptionData{}, fmt.Errorf("cannot store subscription(CorrelationID: %v, ID: %v) to DB: duplicit subscription(CorrelationID %v, ID: %v)",
+			correlationID, subscriptionID, newSubscription.subscription.CorrelationID, newSubscription.subscription.ID)
+	}
+	// the stored data contain the current linked account (e.g. refreshed tokens)
 	return newSubscription, nil
 }
 
-func (s *SubscriptionManager) handleEvent(ctx context.Context, header events.EventHeader, body []byte) (int, error) {
-	subData, err := s.getSubscriptionData(header.ID, header.CorrelationID)
+// storeSubscribed stores the subscription after the linked cloud accepted it. A pending subscription that was bound by
+// its first event is already stored. A subscription that is not pending anymore and is not stored was withdrawn or
+// removed (e.g. canceled by an event), so it is not created again.
+func (s *SubscriptionManager) storeSubscribed(sub Subscription) error {
+	s.pendingLock.Lock()
+	defer s.pendingLock.Unlock()
+	if s.cache.Load(sub.CorrelationID) == nil {
+		bound, ok := s.store.LoadSubscription(sub.ID)
+		if !ok || bound.subscription.CorrelationID != sub.CorrelationID {
+			return fmt.Errorf("subscription(CorrelationID: %v, ID: %v) is not pending anymore", sub.CorrelationID, sub.ID)
+		}
+		return nil
+	}
+	stored, loaded, err := s.store.LoadOrCreateSubscription(sub)
+	s.cache.Delete(sub.CorrelationID)
 	if err != nil {
-		return http.StatusGone, err
+		return err
+	}
+	if loaded && stored.subscription.CorrelationID != sub.CorrelationID {
+		// another subscription of the same target was bound meanwhile, or another subscription has the same ID; the
+		// caller cancels this one
+		return fmt.Errorf("subscription(CorrelationID: %v, ID: %v) duplicates subscription(CorrelationID: %v, ID: %v)",
+			sub.CorrelationID, sub.ID, stored.subscription.CorrelationID, stored.subscription.ID)
+	}
+	return nil
+}
+
+// abortPending ends a pending subscription whose subscribe request failed. A subscription accepted by the linked cloud
+// whose ID is unknown stays pending until it expires: its first verified event binds it, so it is not left in the
+// linked cloud without the connector knowing it.
+func (s *SubscriptionManager) abortPending(correlationID string, err error) {
+	if errors.Is(err, errSubscriptionIDUnknown) {
+		return
+	}
+	s.withdrawPending(correlationID)
+}
+
+// withdrawPending removes a pending subscription, an event received later does not bind it.
+func (s *SubscriptionManager) withdrawPending(correlationID string) {
+	s.pendingLock.Lock()
+	defer s.pendingLock.Unlock()
+	s.cache.Delete(correlationID)
+}
+
+// confirmSubscription checks that a bound subscription was not canceled while its event was received. An event that
+// is confirmed is processed also if the subscription is canceled meanwhile (e.g. while the tokens are refreshed): the
+// cancellation is not serialized with the processing of events that were already accepted.
+func (s *SubscriptionManager) confirmSubscription(subData SubscriptionData) error {
+	current, ok := s.store.LoadSubscription(subData.subscription.ID)
+	if !ok || current.subscription.CorrelationID != subData.subscription.CorrelationID {
+		return fmt.Errorf("cannot load subscription(CorrelationID: %v, ID: %v): canceled", subData.subscription.CorrelationID, subData.subscription.ID)
+	}
+	return nil
+}
+
+func (s *SubscriptionManager) handleEvent(ctx context.Context, header events.EventHeader, subData SubscriptionData, body []byte) (int, error) {
+	if !verifyEventSignature(subData.subscription.SigningSecret, header, body) {
+		log.Debugf("invalid event signature for subscription %v", header.ID)
+		return http.StatusBadRequest, errors.New("invalid event signature")
 	}
 
-	// verify event signature
-	calcEventSignature := events.CalculateEventSignature(subData.subscription.SigningSecret,
-		header.ContentType,
-		header.EventType,
-		header.ID,
-		header.SequenceNumber,
-		header.EventTimestamp, body)
-	if header.EventSignature != calcEventSignature {
-		return http.StatusBadRequest, fmt.Errorf("invalid event signature %v(%+v != %+v, %s): not match", header.ID, subData.subscription, header, body)
-	}
-
+	var err error
 	subData.linkedAccount, err = refreshTokens(ctx, s.tracerProvider, subData.linkedAccount, subData.linkedCloud, s.provider, s.store)
 	if err != nil {
 		return http.StatusInternalServerError, fmt.Errorf("cannot refresh token: %w", err)

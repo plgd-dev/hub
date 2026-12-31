@@ -50,11 +50,12 @@ func (s *SubscriptionManager) SubscribeToResource(ctx context.Context, deviceID,
 	}
 	sub.ID, err = s.subscribeToResource(ctx, linkedAccount, linkedCloud, correlationID, signingSecret, deviceID, href)
 	if err != nil {
-		s.cache.Delete(correlationID)
+		s.abortPending(correlationID, err)
 		return fmt.Errorf("cannot subscribe to device %v resource %v: %w", deviceID, href, err)
 	}
-	_, _, err = s.store.LoadOrCreateSubscription(sub)
+	err = s.storeSubscribed(sub)
 	if err != nil {
+		s.withdrawPending(correlationID)
 		var errs []error
 		errs = append(errs, fmt.Errorf("cannot store resource subscription to DB: %w", err))
 		if err2 := cancelResourceSubscription(ctx, s.tracerProvider, linkedAccount, linkedCloud, sub.DeviceID, sub.Href, sub.ID); err2 != nil {

@@ -1,7 +1,7 @@
 package service
 
 import (
-	"bytes"
+	"errors"
 	"fmt"
 	"net/http"
 
@@ -25,16 +25,23 @@ func writeJson(w http.ResponseWriter, v interface{}) error {
 }
 
 func (rh *RequestHandler) addLinkedCloud(w http.ResponseWriter, r *http.Request) (int, error) {
-	buffer := bytes.NewBuffer(make([]byte, 0, 1024))
-	_, err := buffer.ReadFrom(r.Body)
+	owner, err := rh.getOwner(r)
 	if err != nil {
-		return http.StatusBadRequest, fmt.Errorf("cannot read body: %w", err)
+		return http.StatusUnauthorized, err
+	}
+	if !rh.canAddLinkedCloud(owner) {
+		return http.StatusForbidden, errors.New("permission denied")
+	}
+	body, statusCode, err := readBody(w, r, rh.maxRequestBodySize)
+	if err != nil {
+		return statusCode, err
 	}
 	var l store.LinkedCloud
-	err = json.Decode(buffer.Bytes(), &l)
+	err = json.Decode(body, &l)
 	if err != nil {
 		return http.StatusBadRequest, fmt.Errorf("cannot decode body: %w", err)
 	}
+	l.OwnerID = owner
 	uuid, err1 := uuid.NewRandom()
 	if err1 != nil {
 		return http.StatusBadRequest, fmt.Errorf("cannot generate uuid: %w", err1)
@@ -44,7 +51,7 @@ func (rh *RequestHandler) addLinkedCloud(w http.ResponseWriter, r *http.Request)
 	if err != nil {
 		return http.StatusBadRequest, err
 	}
-	err = writeJson(w, l)
+	err = writeJson(w, l.WithoutSecrets())
 	if err != nil {
 		return http.StatusInternalServerError, err
 	}

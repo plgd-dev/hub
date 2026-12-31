@@ -8,6 +8,44 @@ import (
 	kitSync "github.com/plgd-dev/kit/v2/sync"
 )
 
+// linkedAccountView is a linked account without tokens.
+type linkedAccountView struct {
+	ID            string
+	LinkedCloudID string
+	UserID        string
+}
+
+func newLinkedAccountView(l store.LinkedAccount) linkedAccountView {
+	return linkedAccountView{
+		ID:            l.ID,
+		LinkedCloudID: l.LinkedCloudID,
+		UserID:        l.UserID,
+	}
+}
+
+// subscriptionView is a subscription without the signing secret.
+type subscriptionView struct {
+	ID              string
+	Type            Type
+	LinkedAccountID string
+	LinkedCloudID   string
+	DeviceID        string
+	Href            string
+	CorrelationID   string
+}
+
+func newSubscriptionView(s Subscription) subscriptionView {
+	return subscriptionView{
+		ID:              s.ID,
+		Type:            s.Type,
+		LinkedAccountID: s.LinkedAccountID,
+		LinkedCloudID:   s.LinkedCloudID,
+		DeviceID:        s.DeviceID,
+		Href:            s.Href,
+		CorrelationID:   s.CorrelationID,
+	}
+}
+
 type ResourceData struct {
 	mutex        sync.Mutex
 	isSubscribed bool
@@ -53,7 +91,7 @@ func (d *ResourceData) Subscription() (Subscription, bool) {
 func (d *ResourceData) Dump() interface{} {
 	out := make(map[interface{}]interface{})
 	if sub, ok := d.Subscription(); ok {
-		out["subscription"] = sub
+		out["subscription"] = newSubscriptionView(sub)
 	}
 	return out
 }
@@ -141,7 +179,7 @@ func (d *DeviceData) Dump() interface{} {
 		resources[key] = resource.Dump()
 	}
 	if sub, ok := d.Subscription(); ok {
-		out["subscription"] = sub
+		out["subscription"] = newSubscriptionView(sub)
 	}
 	if len(resources) > 0 {
 		out["resources"] = resources
@@ -259,12 +297,12 @@ func (d *LinkedAccountData) Dump() interface{} {
 		devs[key] = device.Dump()
 	}
 	if sub, ok := d.Subscription(); ok {
-		out["subscription"] = sub
+		out["subscription"] = newSubscriptionView(sub)
 	}
 	if len(devs) > 0 {
 		out["devices"] = devs
 	}
-	out["account"] = d.LinkedAccount()
+	out["account"] = newLinkedAccountView(d.LinkedAccount())
 	return out
 }
 
@@ -314,16 +352,19 @@ func NewCloudData(linkedCloud store.LinkedCloud) *CloudData {
 	}
 }
 
-func (d *CloudData) Dump() interface{} {
+func (d *CloudData) Dump(filter func(store.LinkedAccount) bool) interface{} {
 	out := make(map[interface{}]interface{})
 	accs := make(map[interface{}]interface{})
 	for key, linkedAccount := range d.DumpLinkedAccounts() {
+		if !filter(linkedAccount.LinkedAccount()) {
+			continue
+		}
 		accs[key] = linkedAccount.Dump()
 	}
 	if len(accs) > 0 {
 		out["accounts"] = accs
 	}
-	out["cloud"] = d.linkedCloud
+	out["cloud"] = d.linkedCloud.WithoutSecrets()
 	return out
 }
 
@@ -467,7 +508,10 @@ func (s *Cache) LoadOrCreateCloud(cloud store.LinkedCloud) (store.LinkedCloud, b
 
 func (s *Cache) LoadCloud(cloudID string) (store.LinkedCloud, bool) {
 	cloudI, ok := s.clouds.Load(cloudID)
-	return cloudI.(*CloudData).linkedCloud, ok
+	if !ok {
+		return store.LinkedCloud{}, false
+	}
+	return cloudI.(*CloudData).linkedCloud, true
 }
 
 func (s *Cache) LoadOrCreateLinkedAccount(linkedAccount store.LinkedAccount) (store.LinkedAccount, bool, error) {
@@ -622,10 +666,10 @@ func (s *Cache) DumpClouds() map[string]*CloudData {
 	return out
 }
 
-func (s *Cache) Dump() interface{} {
+func (s *Cache) Dump(filter func(store.LinkedAccount) bool) interface{} {
 	out := make(map[interface{}]interface{})
 	for key, cloud := range s.DumpClouds() {
-		out[key] = cloud.Dump()
+		out[key] = cloud.Dump(filter)
 	}
 	return out
 }
