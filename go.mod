@@ -49,7 +49,7 @@ require (
 	go.opentelemetry.io/otel/sdk v1.48.0
 	go.opentelemetry.io/otel/trace v1.48.0
 	go.uber.org/zap v1.28.0
-	golang.org/x/exp v0.0.0-20261214193729-c46b427933ef
+	golang.org/x/exp v0.0.0-20261221221335-b60be12c2001
 	golang.org/x/net v0.65.0
 	golang.org/x/oauth2 v0.38.0
 	golang.org/x/sync v0.25.0
