@@ -378,11 +378,29 @@ type tokenRefresher interface {
 // linked account can be outdated: a refresh token can be used only once, and storing an outdated token would discard
 // the refreshed one.
 func refreshTokens(ctx context.Context, traceProvider trace.TracerProvider, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud, provider tokenRefresher, s *Store) (store.LinkedAccount, error) {
+	return refreshTokensWithBackoff(ctx, traceProvider, linkedAccount, linkedCloud, provider, s, 0)
+}
+
+// refreshTokensWithBackoff does not try to refresh the tokens when a refresh failed less than backoff ago.
+func refreshTokensWithBackoff(ctx context.Context, traceProvider trace.TracerProvider, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud, provider tokenRefresher, s *Store, backoff time.Duration) (store.LinkedAccount, error) {
 	data, unlock, err := s.lockLinkedAccountTokens(ctx, linkedAccount.LinkedCloudID, linkedAccount.ID)
 	if err != nil {
 		return store.LinkedAccount{}, fmt.Errorf("cannot refresh tokens: %w", err)
 	}
 	defer unlock()
+	if time.Since(data.refreshFailedAt) < backoff {
+		return store.LinkedAccount{}, errors.New("cannot refresh tokens: the last refresh failed recently")
+	}
+	linkedAccount, err = refreshLockedTokens(ctx, traceProvider, data, linkedAccount, linkedCloud, provider, s)
+	data.refreshFailedAt = time.Time{}
+	if err != nil {
+		data.refreshFailedAt = time.Now()
+	}
+	return linkedAccount, err
+}
+
+// refreshLockedTokens refreshes the tokens of the linked account locked by lockLinkedAccountTokens.
+func refreshLockedTokens(ctx context.Context, traceProvider trace.TracerProvider, data *LinkedAccountData, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud, provider tokenRefresher, s *Store) (store.LinkedAccount, error) {
 	// a refresh token can be used only once, so a started refresh is finished also when the caller is canceled
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTokensTimeout)
 	defer cancel()
@@ -391,7 +409,7 @@ func refreshTokens(ctx context.Context, traceProvider trace.TracerProvider, link
 		return store.LinkedAccount{}, errors.New("cannot refresh tokens: linked account not found")
 	}
 	if data.tokensNotStored {
-		if err = s.storeRefreshedTokens(ctx, data, linkedAccount); err != nil {
+		if err := s.storeRefreshedTokens(ctx, data, linkedAccount); err != nil {
 			return store.LinkedAccount{}, fmt.Errorf("cannot store refreshed tokens: %w", err)
 		}
 	}
@@ -403,7 +421,7 @@ func refreshTokens(ctx context.Context, traceProvider trace.TracerProvider, link
 		}
 		linkedAccount.Data = linkedAccount.Data.SetOrigin(*originToken)
 		// stored before the target token is refreshed, which can fail
-		if err = s.storeRefreshedTokens(ctx, data, linkedAccount); err != nil {
+		if err := s.storeRefreshedTokens(ctx, data, linkedAccount); err != nil {
 			return store.LinkedAccount{}, fmt.Errorf("cannot store refreshed origin cloud token: %w", err)
 		}
 	}

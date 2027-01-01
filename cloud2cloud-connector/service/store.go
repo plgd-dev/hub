@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
 	"time"
 
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
@@ -14,6 +15,8 @@ const storeRefreshedTokensTimeout = 10 * time.Second
 type Store struct {
 	cache *Cache
 	db    store.Store
+	// refreshing is locked for reading while tokens are refreshed
+	refreshing sync.RWMutex
 }
 
 type cloudLoader struct {
@@ -102,7 +105,18 @@ func (s *Store) lockLinkedAccountTokens(ctx context.Context, cloudID, linkedAcco
 	if err = data.refreshSem.Acquire(ctx, 1); err != nil {
 		return nil, nil, err
 	}
-	return data, func() { data.refreshSem.Release(1) }, nil
+	s.refreshing.RLock()
+	return data, func() {
+		s.refreshing.RUnlock()
+		data.refreshSem.Release(1)
+	}, nil
+}
+
+// waitForRefreshes waits until the started refreshes are finished. Without storing the new tokens before the database is
+// closed, only the already used refresh tokens would be left.
+func (s *Store) waitForRefreshes() {
+	s.refreshing.Lock()
+	defer s.refreshing.Unlock()
 }
 
 func (s *Store) LoadOrCreateLinkedAccount(ctx context.Context, linkedAccount store.LinkedAccount) (store.LinkedAccount, bool, error) {

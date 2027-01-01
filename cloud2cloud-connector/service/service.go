@@ -246,6 +246,8 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 		return nil, fmt.Errorf("cannot create device provider: %w", err)
 	}
 	listener.AddCloseFunc(provider.Close)
+	// the functions are called in the reverse order: before the provider and the store are closed
+	listener.AddCloseFunc(store.waitForRefreshes)
 
 	devicesSubscription, closeDevSub, err := newDevicesSubscription(ctx, config, raClient, store, provider, fileWatcher, logger, tracerProvider)
 	if err != nil {

@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"sync"
+	"time"
 
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
 	kitSync "github.com/plgd-dev/kit/v2/sync"
@@ -228,6 +229,8 @@ type LinkedAccountData struct {
 	refreshSem *semaphore.Weighted
 	// tokensNotStored is set when storing the refreshed tokens to the database failed (guarded by refreshSem)
 	tokensNotStored bool
+	// refreshFailedAt is the time of the last failed refresh, zero after a successful one (guarded by refreshSem)
+	refreshFailedAt time.Time
 
 	mutex         sync.Mutex
 	linkedAccount store.LinkedAccount

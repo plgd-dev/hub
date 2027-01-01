@@ -379,3 +379,61 @@ func TestDevicesSubscriptionRefreshesExpiredTokens(t *testing.T) {
 	require.Equal(t, "new-origin", token)
 	require.Equal(t, int32(5), refreshes.Load())
 }
+
+func TestRefreshTokensBackoff(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	c := rh.subManager.devicesSubscription
+	c.reconnectInterval = time.Hour
+	c.tracerProvider = noop.NewTracerProvider()
+	victim1, victim2, _ := addTestDevices(t, rh)
+	var refreshes atomic.Int32
+	c.provider = refreshFunc(func(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
+		if refreshes.Add(1) == 1 {
+			return nil, errors.New("not available")
+		}
+		return (&testOriginProvider{}).Refresh(ctx, refreshToken)
+	})
+	account, ok := rh.store.LoadLinkedAccount("cloud", "victimAccount")
+	require.True(t, ok)
+
+	// an expired target token is not refreshed when only the origin token is needed
+	valid := account.Data
+	account.Data = valid.SetTarget(expire(valid.Target()))
+	require.NoError(t, rh.store.UpdateLinkedAccount(context.Background(), account))
+	loaded, err := c.loadValidLinkedAccount(context.Background(), victim1.d, false)
+	require.NoError(t, err)
+	require.False(t, loaded.Data.Target().IsValidAccessToken())
+
+	// a failed refresh is not repeated by the other devices of the account
+	account.Data = valid.SetOrigin(expire(valid.Origin()))
+	require.NoError(t, rh.store.UpdateLinkedAccount(context.Background(), account))
+	for _, s := range []*testSubscriber{victim1, victim2, victim1} {
+		loaded, err = c.loadValidLinkedAccount(context.Background(), s.d, false)
+		require.NoError(t, err)
+		require.False(t, loaded.Data.Origin().IsValidAccessToken())
+	}
+	require.Equal(t, int32(1), refreshes.Load())
+
+	// other callers try it immediately
+	loaded, err = refreshTokens(context.Background(), c.tracerProvider, account, victim1.d.linkedCloud, c.provider, rh.store)
+	require.NoError(t, err)
+	require.True(t, loaded.Data.Origin().IsValidAccessToken())
+}
+
+func TestStoreWaitsForRefreshes(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	_, unlock, err := rh.store.lockLinkedAccountTokens(context.Background(), "cloud", "victimAccount")
+	require.NoError(t, err)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		rh.store.waitForRefreshes()
+	}()
+	select {
+	case <-done:
+		require.Fail(t, "the refresh is still running")
+	case <-time.After(20 * time.Millisecond):
+	}
+	unlock()
+	<-done
+}

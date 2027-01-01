@@ -183,18 +183,19 @@ func (c *DevicesSubscription) loadLinkedAccount(d *deviceSubscription) (store.Li
 	return linkedAccount, nil
 }
 
-// loadValidLinkedAccount returns the linked account of the subscription and refreshes its tokens if they are expired. When
-// the refresh fails, the account is returned with its current tokens: one of them can still be valid, and a request with an
-// expired token is refused and repeated.
-func (c *DevicesSubscription) loadValidLinkedAccount(ctx context.Context, d *deviceSubscription) (store.LinkedAccount, error) {
+// loadValidLinkedAccount returns the linked account of the subscription and refreshes its tokens if the origin token, or
+// the target token when it is needed, is expired. When the refresh fails, the account is returned with its current tokens:
+// a request to the hub is refused and repeated, a command for the linked cloud is confirmed as unauthorized.
+func (c *DevicesSubscription) loadValidLinkedAccount(ctx context.Context, d *deviceSubscription, needTarget bool) (store.LinkedAccount, error) {
 	linkedAccount, err := c.loadLinkedAccount(d)
 	if err != nil {
 		return store.LinkedAccount{}, err
 	}
-	if linkedAccount.Data.Origin().IsValidAccessToken() && linkedAccount.Data.Target().IsValidAccessToken() {
+	if linkedAccount.Data.Origin().IsValidAccessToken() && (!needTarget || linkedAccount.Data.Target().IsValidAccessToken()) {
 		return linkedAccount, nil
 	}
-	refreshed, err := refreshTokens(ctx, c.tracerProvider, linkedAccount, d.linkedCloud, c.provider, c.store)
+	// all devices of the linked account use the same tokens, so a failed refresh is not repeated by each of them
+	refreshed, err := refreshTokensWithBackoff(ctx, c.tracerProvider, linkedAccount, d.linkedCloud, c.provider, c.store, c.reconnectInterval)
 	if err == nil {
 		return refreshed, nil
 	}
@@ -227,7 +228,7 @@ func (c *DevicesSubscription) processCommand(ctx, subCtx context.Context, d *dev
 	defer cancel()
 	stop := context.AfterFunc(subCtx, cancel)
 	defer stop()
-	linkedAccount, err := c.loadValidLinkedAccount(processCtx, d)
+	linkedAccount, err := c.loadValidLinkedAccount(processCtx, d, true)
 	if err != nil {
 		return err
 	}
@@ -252,7 +253,7 @@ func (c *DevicesSubscription) processCommand(ctx, subCtx context.Context, d *dev
 
 // confirmCommand confirms the command with the current token of the linked account.
 func (c *DevicesSubscription) confirmCommand(ctx context.Context, d *deviceSubscription, confirm confirmCommand) error {
-	linkedAccount, err := c.loadValidLinkedAccount(ctx, d)
+	linkedAccount, err := c.loadValidLinkedAccount(ctx, d, false)
 	if err != nil {
 		return err
 	}
@@ -299,7 +300,7 @@ func (c *DevicesSubscription) newOperations(subCtx context.Context, d *deviceSub
 		getContext: func() (context.Context, context.CancelFunc) {
 			// without a token the request is refused
 			var token string
-			if linkedAccount, err := c.loadValidLinkedAccount(subCtx, d); err == nil {
+			if linkedAccount, err := c.loadValidLinkedAccount(subCtx, d, false); err == nil {
 				token = linkedAccount.Data.Origin().AccessToken.String()
 			}
 			return context.WithCancel(kitNetGrpc.CtxWithToken(subCtx, token))
