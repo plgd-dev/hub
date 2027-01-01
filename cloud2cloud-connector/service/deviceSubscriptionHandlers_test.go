@@ -39,7 +39,7 @@ func TestValidateDeviceSubscription(t *testing.T) {
 
 func TestDevicesSubscriptionAddRejectsInvalidDevice(t *testing.T) {
 	// the subscriber is nil, so the test panics if a subscription is created
-	c := NewDevicesSubscription(context.Background(), nil, nil, nil, nil, nil, 0)
+	c := NewDevicesSubscription(context.Background(), nil, nil, nil, nil, nil, 0, nil)
 	for _, deviceID := range []string{"*", ">", "not-uuid"} {
 		err := c.Add(context.Background(), deviceID, newTestLinkedAccount("account", "user"), newTestLinkedCloud("cloud", ""))
 		require.Error(t, err)

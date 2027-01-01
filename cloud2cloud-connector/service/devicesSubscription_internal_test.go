@@ -13,6 +13,7 @@ import (
 
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
 	kitNetGrpc "github.com/plgd-dev/hub/v2/pkg/net/grpc"
+	"github.com/plgd-dev/hub/v2/pkg/security/oauth2"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/commands"
 	raEvents "github.com/plgd-dev/hub/v2/resource-aggregate/events"
 	raService "github.com/plgd-dev/hub/v2/resource-aggregate/service"
@@ -29,6 +30,12 @@ const (
 	testDeviceID2 = "22222222-2222-4222-8222-222222222222"
 )
 
+type refreshFunc func(ctx context.Context, refreshToken string) (*oauth2.Token, error)
+
+func (f refreshFunc) Refresh(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
+	return f(ctx, refreshToken)
+}
+
 type testSubscriber struct {
 	d      *deviceSubscription
 	ctxErr func() error // error of the context of the subscription
@@ -42,7 +49,7 @@ func (s *testSubscriber) Close() error {
 
 // newTestDevicesSubscription creates subscriptions with subscribers which receive nothing.
 func newTestDevicesSubscription(s *Store) *DevicesSubscription {
-	c := NewDevicesSubscription(context.Background(), nil, s, nil, nil, nil, 0)
+	c := NewDevicesSubscription(context.Background(), nil, s, nil, nil, nil, 0, nil)
 	c.newSubscriber = func(_, subCtx context.Context, d *deviceSubscription) (io.Closer, error) {
 		return &testSubscriber{d: d, ctxErr: subCtx.Err}, nil
 	}
@@ -321,4 +328,54 @@ func TestDevicesSubscriptionCloseStopsConfirmation(t *testing.T) {
 	time.Sleep(20 * time.Millisecond)
 	stopped := attempts.Load()
 	require.Never(t, func() bool { return attempts.Load() != stopped }, 50*time.Millisecond, 5*time.Millisecond)
+}
+
+func TestDevicesSubscriptionRefreshesExpiredTokens(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	c := rh.subManager.devicesSubscription
+	c.reconnectInterval = time.Millisecond
+	c.tracerProvider = noop.NewTracerProvider()
+	victim, _, _ := addTestDevices(t, rh)
+	expireOrigin := func() {
+		account, ok := rh.store.LoadLinkedAccount("cloud", "victimAccount")
+		require.True(t, ok)
+		account.Data = account.Data.SetOrigin(expire(account.Data.Origin()))
+		require.NoError(t, rh.store.UpdateLinkedAccount(context.Background(), account))
+	}
+	confirmed := make(chan string, 1)
+	process := func(context.Context, store.LinkedAccount) confirmCommand {
+		return func(_ context.Context, linkedAccount store.LinkedAccount) error {
+			if !linkedAccount.Data.Origin().IsValidAccessToken() {
+				return status.Error(codes.Unauthenticated, "expired")
+			}
+			confirmed <- linkedAccount.Data.Origin().AccessToken.String()
+			return nil
+		}
+	}
+
+	// the refresh fails first, so the confirmation is repeated until the token is refreshed
+	var refreshes atomic.Int32
+	c.provider = refreshFunc(func(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
+		if refreshes.Add(1) < 4 {
+			return nil, errors.New("not available")
+		}
+		return (&testOriginProvider{}).Refresh(ctx, refreshToken)
+	})
+	expireOrigin()
+	require.NoError(t, c.processCommand(context.Background(), context.Background(), victim.d, process))
+	select {
+	case token := <-confirmed:
+		require.Equal(t, "new-origin", token)
+	case <-time.After(5 * time.Second):
+		require.Fail(t, "not confirmed")
+	}
+
+	// loading of the pending commands refreshes the token too
+	expireOrigin()
+	ctx, cancel := c.newOperations(context.Background(), victim.d).GetContext()
+	defer cancel()
+	token, err := kitNetGrpc.TokenFromOutgoingMD(ctx)
+	require.NoError(t, err)
+	require.Equal(t, "new-origin", token)
+	require.Equal(t, int32(5), refreshes.Load())
 }

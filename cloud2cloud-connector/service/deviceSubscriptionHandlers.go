@@ -27,8 +27,7 @@ import (
 
 const NOT_SUPPORTED_ERR = "not supported"
 
-// confirmRetryTimeout limits how long the confirmation of a command is repeated. The tokens are refreshed with each pull
-// of the devices, so a longer failure is not caused by an expired token.
+// confirmRetryTimeout limits how long the confirmation of a command is repeated.
 const confirmRetryTimeout = 15 * time.Minute
 
 type deviceSubscriptionHandlers struct {
@@ -121,6 +120,7 @@ type DevicesSubscription struct {
 	raClient          raService.ResourceAggregateClient
 	subscriber        *subscriber.Subscriber
 	reconnectInterval time.Duration
+	provider          tokenRefresher
 	tracerProvider    trace.TracerProvider
 	// newSubscriber creates the subscriber of the subscription (replaced in tests). The subCtx is canceled when the
 	// subscription is closed.
@@ -130,13 +130,14 @@ type DevicesSubscription struct {
 	data  map[string]*deviceSubscription // [userID.deviceID]
 }
 
-func NewDevicesSubscription(ctx context.Context, tracerProvider trace.TracerProvider, store *Store, rdClient pb.GrpcGatewayClient, raClient raService.ResourceAggregateClient, subscriber *subscriber.Subscriber, reconnectInterval time.Duration) *DevicesSubscription {
+func NewDevicesSubscription(ctx context.Context, tracerProvider trace.TracerProvider, store *Store, rdClient pb.GrpcGatewayClient, raClient raService.ResourceAggregateClient, subscriber *subscriber.Subscriber, reconnectInterval time.Duration, provider tokenRefresher) *DevicesSubscription {
 	c := &DevicesSubscription{
 		data:              make(map[string]*deviceSubscription),
 		store:             store,
 		rdClient:          rdClient,
 		raClient:          raClient,
 		reconnectInterval: reconnectInterval,
+		provider:          provider,
 		ctx:               ctx,
 		subscriber:        subscriber,
 		tracerProvider:    tracerProvider,
@@ -182,6 +183,25 @@ func (c *DevicesSubscription) loadLinkedAccount(d *deviceSubscription) (store.Li
 	return linkedAccount, nil
 }
 
+// loadValidLinkedAccount returns the linked account of the subscription and refreshes its tokens if they are expired. When
+// the refresh fails, the account is returned with its current tokens: one of them can still be valid, and a request with an
+// expired token is refused and repeated.
+func (c *DevicesSubscription) loadValidLinkedAccount(ctx context.Context, d *deviceSubscription) (store.LinkedAccount, error) {
+	linkedAccount, err := c.loadLinkedAccount(d)
+	if err != nil {
+		return store.LinkedAccount{}, err
+	}
+	if linkedAccount.Data.Origin().IsValidAccessToken() && linkedAccount.Data.Target().IsValidAccessToken() {
+		return linkedAccount, nil
+	}
+	refreshed, err := refreshTokens(ctx, c.tracerProvider, linkedAccount, d.linkedCloud, c.provider, c.store)
+	if err == nil {
+		return refreshed, nil
+	}
+	log.Errorf("cannot refresh tokens for pending commands of device %v: %w", d.deviceID, err)
+	return c.loadLinkedAccount(d)
+}
+
 // isTemporaryError returns true when the confirmation can succeed later, e.g. after the token is refreshed.
 func isTemporaryError(err error) bool {
 	var grpcStatus interface{ GRPCStatus() *status.Status }
@@ -200,17 +220,17 @@ func isTemporaryError(err error) bool {
 type confirmCommand = func(ctx context.Context, linkedAccount store.LinkedAccount) error
 
 // processCommand processes a pending command with the current linked account and confirms its result. The processing is
-// canceled when the subscription is closed (subCtx). The command is sent to the linked cloud only once: after a temporary
-// error only the confirmation is repeated, without blocking other commands.
+// canceled when the subscription is closed (subCtx). The subscription sends the command to the linked cloud only once: after
+// a temporary error only the confirmation is repeated, without blocking other commands.
 func (c *DevicesSubscription) processCommand(ctx, subCtx context.Context, d *deviceSubscription, process func(ctx context.Context, linkedAccount store.LinkedAccount) confirmCommand) error {
-	linkedAccount, err := c.loadLinkedAccount(d)
-	if err != nil {
-		return err
-	}
 	processCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(subCtx, cancel)
 	defer stop()
+	linkedAccount, err := c.loadValidLinkedAccount(processCtx, d)
+	if err != nil {
+		return err
+	}
 	confirm := process(processCtx, linkedAccount)
 	err = c.confirmCommand(processCtx, d, confirm)
 	if !isTemporaryError(err) || subCtx.Err() != nil {
@@ -232,7 +252,7 @@ func (c *DevicesSubscription) processCommand(ctx, subCtx context.Context, d *dev
 
 // confirmCommand confirms the command with the current token of the linked account.
 func (c *DevicesSubscription) confirmCommand(ctx context.Context, d *deviceSubscription, confirm confirmCommand) error {
-	linkedAccount, err := c.loadLinkedAccount(d)
+	linkedAccount, err := c.loadValidLinkedAccount(ctx, d)
 	if err != nil {
 		return err
 	}
@@ -240,7 +260,7 @@ func (c *DevicesSubscription) confirmCommand(ctx context.Context, d *deviceSubsc
 }
 
 // retryConfirmCommand repeats the confirmation until it succeeds or fails permanently. The resource aggregate refuses the
-// confirmation of a canceled or expired command, which is a permanent error.
+// confirmation of a canceled or already confirmed command, which is a permanent error.
 func (c *DevicesSubscription) retryConfirmCommand(ctx context.Context, d *deviceSubscription, confirm confirmCommand) error {
 	ticker := time.NewTicker(c.reconnectInterval)
 	defer ticker.Stop()
@@ -279,7 +299,7 @@ func (c *DevicesSubscription) newOperations(subCtx context.Context, d *deviceSub
 		getContext: func() (context.Context, context.CancelFunc) {
 			// without a token the request is refused
 			var token string
-			if linkedAccount, err := c.loadLinkedAccount(d); err == nil {
+			if linkedAccount, err := c.loadValidLinkedAccount(subCtx, d); err == nil {
 				token = linkedAccount.Data.Origin().AccessToken.String()
 			}
 			return context.WithCancel(kitNetGrpc.CtxWithToken(subCtx, token))

@@ -166,7 +166,7 @@ func newResourceAggregateClient(config ResourceAggregateConfig, fileWatcher *fsn
 	return raClient, fl.ToFunction(), nil
 }
 
-func newDevicesSubscription(ctx context.Context, config Config, raClient raService.ResourceAggregateClient, store *Store, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) (*DevicesSubscription, func(), error) {
+func newDevicesSubscription(ctx context.Context, config Config, raClient raService.ResourceAggregateClient, store *Store, provider tokenRefresher, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) (*DevicesSubscription, func(), error) {
 	var fl fn.FuncList
 
 	grpcClient, closeGrpcClient, err := newGrpcGatewayClient(config.Clients.GrpcGateway, fileWatcher, logger, tracerProvider)
@@ -182,7 +182,7 @@ func newDevicesSubscription(ctx context.Context, config Config, raClient raServi
 	}
 	fl.AddFunc(closeSub)
 
-	devicesSubscription := NewDevicesSubscription(ctx, tracerProvider, store, grpcClient, raClient, sub, config.Clients.Subscription.HTTP.ReconnectInterval)
+	devicesSubscription := NewDevicesSubscription(ctx, tracerProvider, store, grpcClient, raClient, sub, config.Clients.Subscription.HTTP.ReconnectInterval, provider)
 	return devicesSubscription, fl.ToFunction(), nil
 }
 
@@ -222,12 +222,6 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 		return nil, fmt.Errorf("cannot create store: %w", err)
 	}
 	listener.AddCloseFunc(closeStore)
-	devicesSubscription, closeDevSub, err := newDevicesSubscription(ctx, config, raClient, store, fileWatcher, logger, tracerProvider)
-	if err != nil {
-		cleanUp.Execute()
-		return nil, fmt.Errorf("cannot create devices subscription subscriber: %w", err)
-	}
-	listener.AddCloseFunc(closeDevSub)
 
 	taskProcessor := NewTaskProcessor(raClient, tracerProvider, config.TaskProcessor.MaxParallel, config.TaskProcessor.CacheSize,
 		config.TaskProcessor.Timeout, config.TaskProcessor.Delay)
@@ -252,6 +246,13 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 		return nil, fmt.Errorf("cannot create device provider: %w", err)
 	}
 	listener.AddCloseFunc(provider.Close)
+
+	devicesSubscription, closeDevSub, err := newDevicesSubscription(ctx, config, raClient, store, provider, fileWatcher, logger, tracerProvider)
+	if err != nil {
+		cleanUp.Execute()
+		return nil, fmt.Errorf("cannot create devices subscription subscriber: %w", err)
+	}
+	listener.AddCloseFunc(closeDevSub)
 
 	subMgr := NewSubscriptionManager(config.APIs.HTTP.EventsURL, isClient, raClient, store, devicesSubscription,
 		provider, taskProcessor.Trigger, tracerProvider)
