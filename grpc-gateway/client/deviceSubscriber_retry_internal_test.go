@@ -306,8 +306,8 @@ func TestDeviceSubscriptionHandlersRetryWaitsForNewerCommand(t *testing.T) {
 	// commands of another resource are not blocked
 	require.NoError(t, h.processEvent(2, 1, false, func() error { return nil }))
 	select {
-	case <-older:
-		require.Fail(t, "the older command did not wait")
+	case err := <-older:
+		require.Fail(t, "the older command did not wait", "result: %v", err)
 	case <-time.After(20 * time.Millisecond):
 	}
 	close(finish)
