@@ -55,6 +55,34 @@ func expire(token oauth2.Token) oauth2.Token {
 	return token
 }
 
+// newTestTokenServer creates a token endpoint of the target cloud.
+func newTestTokenServer(fails bool) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if fails {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"new-target","refresh_token":"new-target-refresh","token_type":"bearer","expires_in":3600}`))
+	}))
+}
+
+// refreshTokensConcurrently refreshes the tokens by more callers which hold the same outdated account. A refresh token
+// can be used only once.
+func refreshTokensConcurrently(account store.LinkedAccount, cloud store.LinkedCloud, provider tokenRefresher, s *Store) []error {
+	var wg sync.WaitGroup
+	errs := make([]error, 4)
+	for i := range errs {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, errs[i] = refreshTokens(context.Background(), noop.NewTracerProvider(), account, cloud, provider, s)
+		}()
+	}
+	wg.Wait()
+	return errs
+}
+
 func TestRefreshTokens(t *testing.T) {
 	tests := []struct {
 		name          string
@@ -73,14 +101,7 @@ func TestRefreshTokens(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			target := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-				if tt.targetFails {
-					w.WriteHeader(http.StatusBadRequest)
-					return
-				}
-				w.Header().Set("Content-Type", "application/json")
-				_, _ = w.Write([]byte(`{"access_token":"new-target","refresh_token":"new-target-refresh","token_type":"bearer","expires_in":3600}`))
-			}))
+			target := newTestTokenServer(tt.targetFails)
 			defer target.Close()
 
 			cloud := newTestLinkedCloud("cloud", "creator")
@@ -99,23 +120,8 @@ func TestRefreshTokens(t *testing.T) {
 			require.NoError(t, err)
 			provider := &testOriginProvider{}
 
-			// all callers hold the same outdated account, a refresh token can be used only once
-			var wg sync.WaitGroup
-			errs := make([]error, 4)
-			for i := range errs {
-				wg.Add(1)
-				go func() {
-					defer wg.Done()
-					_, errs[i] = refreshTokens(context.Background(), noop.NewTracerProvider(), account, cloud, provider, s)
-				}()
-			}
-			wg.Wait()
-			for _, err := range errs {
-				if tt.wantErr {
-					require.Error(t, err)
-				} else {
-					require.NoError(t, err)
-				}
+			for _, err := range refreshTokensConcurrently(account, cloud, provider, s) {
+				require.Equal(t, tt.wantErr, err != nil, err)
 			}
 
 			saved := db.saved.Load()

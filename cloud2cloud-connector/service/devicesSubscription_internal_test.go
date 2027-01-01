@@ -29,6 +29,7 @@ const (
 
 type testSubscriber struct {
 	d      *deviceSubscription
+	ctxErr func() error // error of the context of the subscription
 	closed atomic.Int32
 }
 
@@ -40,8 +41,8 @@ func (s *testSubscriber) Close() error {
 // newTestDevicesSubscription creates subscriptions with subscribers which receive nothing.
 func newTestDevicesSubscription(s *Store) *DevicesSubscription {
 	c := NewDevicesSubscription(context.Background(), nil, s, nil, nil, nil, 0)
-	c.newSubscriber = func(_ context.Context, d *deviceSubscription) (io.Closer, error) {
-		return &testSubscriber{d: d}, nil
+	c.newSubscriber = func(_, subCtx context.Context, d *deviceSubscription) (io.Closer, error) {
+		return &testSubscriber{d: d, ctxErr: subCtx.Err}, nil
 	}
 	return c
 }
@@ -74,7 +75,7 @@ func addTestDevices(t *testing.T, rh *RequestHandler) (victim1, victim2, attacke
 func requireClosed(t *testing.T, subs ...*testSubscriber) {
 	for _, s := range subs {
 		require.Equal(t, int32(1), s.closed.Load())
-		require.Error(t, s.d.ctx.Err())
+		require.Error(t, s.ctxErr())
 	}
 }
 
@@ -126,8 +127,8 @@ func TestDevicesSubscriptionDeletedDuringAdd(t *testing.T) {
 	c := rh.subManager.devicesSubscription
 	cloud, _ := rh.store.LoadCloud("cloud")
 	s := &testSubscriber{}
-	c.newSubscriber = func(_ context.Context, d *deviceSubscription) (io.Closer, error) {
-		s.d = d
+	c.newSubscriber = func(_, subCtx context.Context, d *deviceSubscription) (io.Closer, error) {
+		s.d, s.ctxErr = d, subCtx.Err
 		require.NoError(t, c.DeleteLinkedAccounts(d.linkedAccountID))
 		return s, nil
 	}
@@ -143,7 +144,9 @@ func TestDevicesSubscriptionAddFails(t *testing.T) {
 	account := newTestLinkedAccount("victimAccount", "victim")
 
 	newSubscriber := c.newSubscriber
-	c.newSubscriber = func(context.Context, *deviceSubscription) (io.Closer, error) { return nil, errors.New("test") }
+	c.newSubscriber = func(context.Context, context.Context, *deviceSubscription) (io.Closer, error) {
+		return nil, errors.New("test")
+	}
 	require.Error(t, c.Add(context.Background(), testDeviceID1, account, cloud))
 	require.Zero(t, c.testLen())
 
@@ -200,7 +203,10 @@ func TestDevicesSubscriptionOperations(t *testing.T) {
 	defer target.Close()
 	d.linkedCloud.Endpoint.URL = target.URL
 
-	ops := c.newOperations(d)
+	subCtx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	d.cancel = cancel
+	ops := c.newOperations(subCtx, d)
 	event := &raEvents.ResourceUpdatePending{ResourceId: commands.NewResourceID(testDeviceID1, "/light"), Content: &commands.Content{}}
 	ctxToken := func() string {
 		ctx, cancel := ops.GetContext()

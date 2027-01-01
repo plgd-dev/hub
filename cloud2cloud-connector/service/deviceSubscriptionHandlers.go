@@ -70,8 +70,7 @@ type deviceSubscription struct {
 	userID          string
 	deviceID        string
 
-	ctx    context.Context // canceled when the subscription is closed
-	cancel context.CancelFunc
+	cancel context.CancelFunc // cancels the context of the subscription
 
 	mutex      sync.Mutex
 	closed     bool
@@ -119,8 +118,9 @@ type DevicesSubscription struct {
 	subscriber        *subscriber.Subscriber
 	reconnectInterval time.Duration
 	tracerProvider    trace.TracerProvider
-	// newSubscriber creates the subscriber of the subscription (replaced in tests)
-	newSubscriber func(ctx context.Context, d *deviceSubscription) (io.Closer, error)
+	// newSubscriber creates the subscriber of the subscription (replaced in tests). The subCtx is canceled when the
+	// subscription is closed.
+	newSubscriber func(ctx, subCtx context.Context, d *deviceSubscription) (io.Closer, error)
 
 	mutex sync.Mutex
 	data  map[string]*deviceSubscription // [userID.deviceID]
@@ -192,16 +192,16 @@ func isTemporaryError(err error) bool {
 	}
 }
 
-// withLinkedAccount processes a pending command with the current linked account. The context is canceled when the
-// subscription is closed. The command is delivered again after a temporary error.
-func (c *DevicesSubscription) withLinkedAccount(ctx context.Context, d *deviceSubscription, process func(ctx context.Context, linkedAccount store.LinkedAccount) error) error {
+// withLinkedAccount processes a pending command with the current linked account. The processing is canceled when the
+// subscription is closed (subCtx). The command is delivered again after a temporary error.
+func (c *DevicesSubscription) withLinkedAccount(ctx, subCtx context.Context, d *deviceSubscription, process func(ctx context.Context, linkedAccount store.LinkedAccount) error) error {
 	linkedAccount, err := c.loadLinkedAccount(d)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	stop := context.AfterFunc(d.ctx, cancel)
+	stop := context.AfterFunc(subCtx, cancel)
 	defer stop()
 	err = process(ctx, linkedAccount)
 	if isTemporaryError(err) {
@@ -210,20 +210,20 @@ func (c *DevicesSubscription) withLinkedAccount(ctx context.Context, d *deviceSu
 	return err
 }
 
-func (c *DevicesSubscription) newOperations(d *deviceSubscription) deviceSubscriptionHandlers {
+func (c *DevicesSubscription) newOperations(subCtx context.Context, d *deviceSubscription) deviceSubscriptionHandlers {
 	return deviceSubscriptionHandlers{
 		onResourceUpdatePending: func(ctx context.Context, val *raEvents.ResourceUpdatePending) error {
-			return c.withLinkedAccount(ctx, d, func(ctx context.Context, linkedAccount store.LinkedAccount) error {
+			return c.withLinkedAccount(ctx, subCtx, d, func(ctx context.Context, linkedAccount store.LinkedAccount) error {
 				return updateResource(ctx, c.tracerProvider, c.raClient, val, linkedAccount, d.linkedCloud)
 			})
 		},
 		onResourceRetrievePending: func(ctx context.Context, val *raEvents.ResourceRetrievePending) error {
-			return c.withLinkedAccount(ctx, d, func(ctx context.Context, linkedAccount store.LinkedAccount) error {
+			return c.withLinkedAccount(ctx, subCtx, d, func(ctx context.Context, linkedAccount store.LinkedAccount) error {
 				return retrieveResource(ctx, c.tracerProvider, c.raClient, val, linkedAccount, d.linkedCloud)
 			})
 		},
 		onError: func(err error) {
-			if d.ctx.Err() != nil {
+			if subCtx.Err() != nil {
 				// the subscription is being closed
 				return
 			}
@@ -236,15 +236,15 @@ func (c *DevicesSubscription) newOperations(d *deviceSubscription) deviceSubscri
 			if linkedAccount, err := c.loadLinkedAccount(d); err == nil {
 				token = linkedAccount.Data.Origin().AccessToken.String()
 			}
-			return kitNetGrpc.CtxWithToken(d.ctx, token), func() {
+			return kitNetGrpc.CtxWithToken(subCtx, token), func() {
 				// no-op
 			}
 		},
 	}
 }
 
-func (c *DevicesSubscription) newDeviceSubscriber(ctx context.Context, d *deviceSubscription) (io.Closer, error) {
-	operations := c.newOperations(d)
+func (c *DevicesSubscription) newDeviceSubscriber(ctx, subCtx context.Context, d *deviceSubscription) (io.Closer, error) {
+	operations := c.newOperations(subCtx, d)
 	deviceSubscriber, err := grpcClient.NewDeviceSubscriber(operations.GetContext, d.userID, d.deviceID, func() func() (when time.Time, err error) {
 		var count uint64
 		delayFn := pkgTime.GetRandomDelayGenerator(c.reconnectInterval / 4)
@@ -287,7 +287,8 @@ func (c *DevicesSubscription) Add(ctx context.Context, deviceID string, linkedAc
 		c.mutex.Unlock()
 		return nil
 	}
-	d.ctx, d.cancel = context.WithCancel(c.ctx)
+	subCtx, cancel := context.WithCancel(c.ctx)
+	d.cancel = cancel
 	c.data[d.key()] = d
 	c.mutex.Unlock()
 
@@ -296,7 +297,7 @@ func (c *DevicesSubscription) Add(ctx context.Context, deviceID string, linkedAc
 	_, err := c.loadLinkedAccount(d)
 	var s io.Closer
 	if err == nil {
-		s, err = c.newSubscriber(ctx, d)
+		s, err = c.newSubscriber(ctx, subCtx, d)
 	}
 	if err != nil {
 		c.remove(d)
