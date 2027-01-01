@@ -96,7 +96,9 @@ func TestDevicesStatusAccessTokenHasExpiration(t *testing.T) {
 	defer cancel()
 
 	oauthCfg := oauthTest.MakeConfig(t)
-	accessTokenLifetime := time.Second * 10
+	// the oauth server is stopped after the onboarding, so the lifetime must be long enough that a slow device
+	// neither refreshes the token nor lets it expire before its status is checked
+	accessTokenLifetime := time.Minute
 	oauthCfg.OAuthSigner.Clients.Find(config.OAUTH_MANAGER_CLIENT_ID).AccessTokenLifetime = accessTokenLifetime
 	coapCfg := coapgwTest.MakeConfig(t)
 	coapCfg.APIs.COAP.OwnerCacheExpiration = time.Second
