@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -127,7 +128,7 @@ func startTestSubscriber(t *testing.T, client *pendingCommandsClient, ops Operat
 	}()
 	t.Cleanup(func() { require.NoError(t, s.Close()) })
 	if ops != nil {
-		s.SubscribeToPendingCommands(context.Background(), NewDeviceSubscriptionHandlers(ops))
+		s.SubscribeToPendingCommands(context.Background(), NewDeviceSubscriptionHandlersWithRetry(ops))
 	}
 	return s
 }
@@ -176,7 +177,7 @@ func TestDeviceSubscriberReconnectBeforeHandlerIsSet(t *testing.T) {
 	s := startTestSubscriber(t, client, nil, time.Hour)
 	s.triggerReconnect()
 	require.Eventually(t, func() bool { return len(s.reconnectChan) == 0 }, 5*time.Second, time.Millisecond)
-	s.SubscribeToPendingCommands(context.Background(), NewDeviceSubscriptionHandlers(ops))
+	s.SubscribeToPendingCommands(context.Background(), NewDeviceSubscriptionHandlersWithRetry(ops))
 	require.Eventually(t, func() bool { return len(ops.getProcessed()) == 1 }, 5*time.Second, time.Millisecond)
 }
 
@@ -244,8 +245,7 @@ func TestDeviceSubscriptionHandlersRetry(t *testing.T) {
 		{name: "failed again", deliveries: []delivery{
 			{version: 0, fromDB: db, err: errRetry},
 			{version: 0, fromDB: db, err: errRetry},
-			{version: 0, fromDB: eventBus, skipped: true},
-			{version: 0, fromDB: db},
+			{version: 0, fromDB: eventBus},
 			{version: 0, fromDB: db, skipped: true},
 		}},
 		{name: "older after newer", deliveries: []delivery{
@@ -259,15 +259,16 @@ func TestDeviceSubscriptionHandlersRetry(t *testing.T) {
 			{version: 5, fromDB: db},
 			{version: 6, fromDB: db, skipped: true},
 		}},
-		{name: "older failed after newer succeeded", deliveries: []delivery{
-			{version: 6, fromDB: eventBus},
-			{version: 5, fromDB: eventBus, err: errRetry},
-			{version: 5, fromDB: db, skipped: true},
+		{name: "older not delivered before newer failed", deliveries: []delivery{
+			{version: 2, fromDB: eventBus, err: errRetry},
+			{version: 1, fromDB: db},
+			{version: 2, fromDB: db},
+			{version: 2, fromDB: eventBus, skipped: true},
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			h := NewDeviceSubscriptionHandlers(testOperations{})
+			h := NewDeviceSubscriptionHandlersWithRetry(testOperations{})
 			for i, d := range tt.deliveries {
 				processed := false
 				err := h.processEvent(1, d.version, d.fromDB, func() error {
@@ -281,6 +282,40 @@ func TestDeviceSubscriptionHandlersRetry(t *testing.T) {
 	}
 }
 
+func TestDeviceSubscriptionHandlersRetryWaitsForNewerCommand(t *testing.T) {
+	h := NewDeviceSubscriptionHandlersWithRetry(testOperations{})
+	require.ErrorIs(t, h.processEvent(1, 5, false, func() error { return ErrRetryCommand }), ErrRetryCommand)
+
+	started, finish := make(chan struct{}), make(chan struct{})
+	newer, older := make(chan error, 1), make(chan error, 1)
+	go func() {
+		newer <- h.processEvent(1, 6, false, func() error {
+			close(started)
+			<-finish
+			return nil
+		})
+	}()
+	<-started
+	var processed atomic.Bool
+	go func() {
+		older <- h.processEvent(1, 5, true, func() error {
+			processed.Store(true)
+			return nil
+		})
+	}()
+	// commands of another resource are not blocked
+	require.NoError(t, h.processEvent(2, 1, false, func() error { return nil }))
+	select {
+	case <-older:
+		require.Fail(t, "the older command did not wait")
+	case <-time.After(20 * time.Millisecond):
+	}
+	close(finish)
+	require.NoError(t, <-newer)
+	require.NoError(t, <-older)
+	require.False(t, processed.Load())
+}
+
 func TestDeviceSubscriberReleasesStream(t *testing.T) {
 	ops := &retryOperations{errs: map[string][]error{"/a": {fmt.Errorf("%w: test", ErrRetryCommand)}}}
 	client := &pendingCommandsClient{commands: []*events.ResourceUpdatePending{newUpdatePending("/a", 1)}}
@@ -288,6 +323,6 @@ func TestDeviceSubscriberReleasesStream(t *testing.T) {
 	getContext := func() (context.Context, context.CancelFunc) {
 		return context.Background(), func() { /* like the connector */ }
 	}
-	require.Error(t, s.coldStartPendingCommandsLocked(getContext, NewDeviceSubscriptionHandlers(ops)))
+	require.Error(t, s.coldStartPendingCommandsLocked(getContext, NewDeviceSubscriptionHandlersWithRetry(ops)))
 	require.Error(t, client.lastCtx.Err())
 }

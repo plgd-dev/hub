@@ -24,9 +24,8 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// ErrRetryCommand is returned (wrapped) by Operations when processing of the pending command must be repeated. The
-// command is delivered again with the next loading of the pending commands, unless a newer command of the same type was
-// successfully processed for the resource meanwhile.
+// ErrRetryCommand is returned (wrapped) by Operations when processing of the pending command must be repeated. It has
+// an effect only for the handlers created by NewDeviceSubscriptionHandlersWithRetry.
 var ErrRetryCommand = errors.New("retry command")
 
 type syncVersion struct {
@@ -34,41 +33,53 @@ type syncVersion struct {
 	dbVersion         uint64
 	natsVersion       uint64
 	natsVersionWasSet bool
+}
 
-	// failed contains the versions which must be delivered again from the DB
-	failed map[uint64]struct{}
+// commandState is the state of processing of the commands of one type for one resource.
+type commandState struct {
+	// mutex is locked while a command is processed
+	mutex sync.Mutex
 	// succeeded is the newest successfully processed version
 	succeeded       uint64
 	succeededWasSet bool
+	// failed contains the versions newer than succeeded which failed permanently
+	failed map[uint64]struct{}
 }
 
-// setResult stores the result of processing the version.
-func (v *syncVersion) setResult(version uint64, err error) {
-	if err == nil {
-		if !v.succeededWasSet || version > v.succeeded {
-			v.succeeded = version
-			v.succeededWasSet = true
-		}
-		for failed := range v.failed {
-			if failed < version {
-				delete(v.failed, failed)
+func (c *commandState) process(version uint64, process func() error) error {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	if c.succeededWasSet && version <= c.succeeded {
+		// already processed or replaced by a newer command
+		return nil
+	}
+	if _, ok := c.failed[version]; ok {
+		return nil
+	}
+	err := process()
+	switch {
+	case err == nil:
+		c.succeeded = version
+		c.succeededWasSet = true
+		for v := range c.failed {
+			if v < version {
+				delete(c.failed, v)
 			}
 		}
-		return
+	case !errors.Is(err, ErrRetryCommand):
+		if c.failed == nil {
+			c.failed = make(map[uint64]struct{})
+		}
+		c.failed[version] = struct{}{}
 	}
-	if !errors.Is(err, ErrRetryCommand) || (v.succeededWasSet && version < v.succeeded) {
-		return
-	}
-	if v.failed == nil {
-		v.failed = make(map[uint64]struct{})
-	}
-	v.failed[version] = struct{}{}
+	return err
 }
 
 type DeviceSubscriptionHandlers struct {
 	operations             Operations
 	mutex                  sync.Mutex
 	pendingCommandsVersion map[uint64]*syncVersion
+	commands               map[uint64]*commandState // not nil if the commands are retried
 }
 
 type Operations interface {
@@ -86,6 +97,15 @@ func NewDeviceSubscriptionHandlers(operations Operations) *DeviceSubscriptionHan
 		operations:             operations,
 		pendingCommandsVersion: make(map[uint64]*syncVersion),
 	}
+}
+
+// NewDeviceSubscriptionHandlersWithRetry creates handlers which deliver a command again when Operations return
+// ErrRetryCommand. The commands of one type for one resource are processed one at a time, and a command is skipped when a
+// newer one was already successfully processed.
+func NewDeviceSubscriptionHandlersWithRetry(operations Operations) *DeviceSubscriptionHandlers {
+	h := NewDeviceSubscriptionHandlers(operations)
+	h.commands = make(map[uint64]*commandState)
+	return h
 }
 
 func (h *DeviceSubscriptionHandlers) wantToProcessEvent(key, eventVersion uint64, fromDB bool) bool {
@@ -106,12 +126,6 @@ func (h *DeviceSubscriptionHandlers) wantToProcessEvent(key, eventVersion uint64
 		return true
 	}
 	if fromDB {
-		if _, failed := v.failed[eventVersion]; failed {
-			delete(v.failed, eventVersion)
-			v.dbVersion = max(v.dbVersion, eventVersion)
-			v.dbVersionWasSet = true
-			return true
-		}
 		if v.dbVersionWasSet && eventVersion <= v.dbVersion {
 			// the order of events from the DB is guaranteed
 			return false
@@ -137,21 +151,21 @@ func (h *DeviceSubscriptionHandlers) wantToProcessEvent(key, eventVersion uint64
 	return true
 }
 
-func (h *DeviceSubscriptionHandlers) setEventResult(key, eventVersion uint64, err error) {
-	h.mutex.Lock()
-	defer h.mutex.Unlock()
-	if v, ok := h.pendingCommandsVersion[key]; ok {
-		v.setResult(eventVersion, err)
-	}
-}
-
 func (h *DeviceSubscriptionHandlers) processEvent(key, eventVersion uint64, fromDB bool, process func() error) error {
-	if !h.wantToProcessEvent(key, eventVersion, fromDB) {
-		return nil
+	if h.commands == nil {
+		if !h.wantToProcessEvent(key, eventVersion, fromDB) {
+			return nil
+		}
+		return process()
 	}
-	err := process()
-	h.setEventResult(key, eventVersion, err)
-	return err
+	h.mutex.Lock()
+	c, ok := h.commands[key]
+	if !ok {
+		c = new(commandState)
+		h.commands[key] = c
+	}
+	h.mutex.Unlock()
+	return c.process(eventVersion, process)
 }
 
 func toCRC64(v string) uint64 {

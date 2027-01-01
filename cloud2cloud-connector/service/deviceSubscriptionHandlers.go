@@ -258,7 +258,7 @@ func (c *DevicesSubscription) newDeviceSubscriber(ctx context.Context, d *device
 	if err != nil {
 		return nil, err
 	}
-	deviceSubscriber.SubscribeToPendingCommands(ctx, grpcClient.NewDeviceSubscriptionHandlers(operations))
+	deviceSubscriber.SubscribeToPendingCommands(ctx, grpcClient.NewDeviceSubscriptionHandlersWithRetry(operations))
 	return deviceSubscriber, nil
 }
 
