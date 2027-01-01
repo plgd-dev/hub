@@ -3,6 +3,7 @@ package service
 import (
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
@@ -227,8 +228,8 @@ type LinkedAccountData struct {
 	devices *kitSync.Map
 	// refreshSem serializes refreshing of the tokens
 	refreshSem *semaphore.Weighted
-	// tokensNotStored is set when storing the refreshed tokens to the database failed (guarded by refreshSem)
-	tokensNotStored bool
+	// tokensNotStored is set when storing the refreshed tokens to the database failed
+	tokensNotStored atomic.Bool
 	// refreshFailedAt is the time of the last failed refresh, zero after a successful one (guarded by refreshSem)
 	refreshFailedAt time.Time
 

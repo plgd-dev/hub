@@ -408,7 +408,7 @@ func refreshLockedTokens(ctx context.Context, traceProvider trace.TracerProvider
 	if !ok {
 		return store.LinkedAccount{}, errors.New("cannot refresh tokens: linked account not found")
 	}
-	if data.tokensNotStored {
+	if data.tokensNotStored.Load() {
 		if err := s.storeRefreshedTokens(ctx, data, linkedAccount); err != nil {
 			return store.LinkedAccount{}, fmt.Errorf("cannot store refreshed tokens: %w", err)
 		}

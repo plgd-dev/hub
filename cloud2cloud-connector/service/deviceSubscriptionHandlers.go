@@ -191,7 +191,9 @@ func (c *DevicesSubscription) loadValidLinkedAccount(ctx context.Context, d *dev
 	if err != nil {
 		return store.LinkedAccount{}, err
 	}
-	if linkedAccount.Data.Origin().IsValidAccessToken() && (!needTarget || linkedAccount.Data.Target().IsValidAccessToken()) {
+	valid := linkedAccount.Data.Origin().IsValidAccessToken() && (!needTarget || linkedAccount.Data.Target().IsValidAccessToken())
+	// refreshed tokens which are only in the memory are stored by the next refresh
+	if valid && c.store.areTokensStored(linkedAccount.LinkedCloudID, linkedAccount.ID) {
 		return linkedAccount, nil
 	}
 	// all devices of the linked account use the same tokens, so a failed refresh is not repeated by each of them

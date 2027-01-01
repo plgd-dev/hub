@@ -437,3 +437,36 @@ func TestStoreWaitsForRefreshes(t *testing.T) {
 	unlock()
 	<-done
 }
+
+func TestPendingCommandsStoreRefreshedTokens(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	db := &savingDB{}
+	rh.store.db = db
+	c := rh.subManager.devicesSubscription
+	c.reconnectInterval = time.Hour
+	c.tracerProvider = noop.NewTracerProvider()
+	c.provider = &testOriginProvider{}
+	victim, _, _ := addTestDevices(t, rh)
+	account, ok := rh.store.LoadLinkedAccount("cloud", "victimAccount")
+	require.True(t, ok)
+	account.Data = account.Data.SetOrigin(expire(account.Data.Origin()))
+	require.NoError(t, rh.store.UpdateLinkedAccount(context.Background(), account))
+	db.saved.Store(nil)
+
+	// the refreshed token is used from the memory when the database fails
+	db.err = errors.New("not available")
+	loaded, err := c.loadValidLinkedAccount(context.Background(), victim.d, false)
+	require.NoError(t, err)
+	require.Equal(t, "new-origin", loaded.Data.Origin().AccessToken.String())
+	require.Nil(t, db.saved.Load())
+
+	// and it is stored by the next command although it is still valid
+	db.err = nil
+	loaded, err = c.loadValidLinkedAccount(context.Background(), victim.d, false)
+	require.NoError(t, err)
+	require.Equal(t, "new-origin", loaded.Data.Origin().AccessToken.String())
+	saved := db.saved.Load()
+	require.NotNil(t, saved)
+	require.Equal(t, "new-origin", saved.Data.Origin().AccessToken.String())
+	require.True(t, rh.store.areTokensStored("cloud", "victimAccount"))
+}
