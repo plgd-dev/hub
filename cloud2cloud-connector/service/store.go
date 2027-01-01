@@ -17,6 +17,8 @@ type Store struct {
 	db    store.Store
 	// refreshing is locked for reading while tokens are refreshed
 	refreshing sync.RWMutex
+	// closing refuses new refreshes (guarded by refreshing)
+	closing bool
 }
 
 type cloudLoader struct {
@@ -112,17 +114,23 @@ func (s *Store) lockLinkedAccountTokens(ctx context.Context, cloudID, linkedAcco
 		return nil, nil, err
 	}
 	s.refreshing.RLock()
+	if s.closing {
+		s.refreshing.RUnlock()
+		data.refreshSem.Release(1)
+		return nil, nil, errors.New("the service is being closed")
+	}
 	return data, func() {
 		s.refreshing.RUnlock()
 		data.refreshSem.Release(1)
 	}, nil
 }
 
-// waitForRefreshes waits until the started refreshes are finished. Without storing the new tokens before the database is
-// closed, only the already used refresh tokens would be left.
+// waitForRefreshes waits until the started refreshes are finished and refuses new ones. Without storing the new tokens
+// before the database is closed, only the already used refresh tokens would be left.
 func (s *Store) waitForRefreshes() {
 	s.refreshing.Lock()
 	defer s.refreshing.Unlock()
+	s.closing = true
 }
 
 func (s *Store) LoadOrCreateLinkedAccount(ctx context.Context, linkedAccount store.LinkedAccount) (store.LinkedAccount, bool, error) {

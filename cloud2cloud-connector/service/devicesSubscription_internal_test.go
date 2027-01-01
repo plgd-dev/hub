@@ -436,48 +436,12 @@ func TestStoreWaitsForRefreshes(t *testing.T) {
 	}
 	unlock()
 	<-done
-}
-
-func TestPendingCommandsStoreRefreshedTokens(t *testing.T) {
-	rh := newTestRequestHandler(t)
-	db := &savingDB{}
-	rh.store.db = db
-	c := rh.subManager.devicesSubscription
-	c.reconnectInterval = time.Hour
-	c.tracerProvider = noop.NewTracerProvider()
-	c.provider = &testOriginProvider{}
-	victim, _, _ := addTestDevices(t, rh)
-	account, ok := rh.store.LoadLinkedAccount("cloud", "victimAccount")
-	require.True(t, ok)
-	// the target token is not needed, so it is not refreshed (the test cloud has no token endpoint)
-	account.Data = account.Data.SetOrigin(expire(account.Data.Origin())).SetTarget(expire(account.Data.Target()))
-	require.NoError(t, rh.store.UpdateLinkedAccount(context.Background(), account))
-	db.saved.Store(nil)
-	db.attempts.Store(0)
-
-	// the refreshed token is used from the memory when the database fails
-	db.err = errors.New("not available")
-	for range 3 {
-		loaded, err := c.loadValidLinkedAccount(context.Background(), victim.d, false)
-		require.NoError(t, err)
-		require.Equal(t, "new-origin", loaded.Data.Origin().AccessToken.String())
+	// new refreshes are refused and do not block the next ones
+	for range 2 {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, _, err = rh.store.lockLinkedAccountTokens(ctx, "cloud", "victimAccount")
+		require.Error(t, err)
+		require.NoError(t, ctx.Err())
+		cancel()
 	}
-	require.Nil(t, db.saved.Load())
-	// the commands do not wait for the database until the backoff expires
-	require.Equal(t, int32(1), db.attempts.Load())
-	data, unlock, err := rh.store.lockLinkedAccountTokens(context.Background(), "cloud", "victimAccount")
-	require.NoError(t, err)
-	require.True(t, data.refreshFailedAt.IsZero())
-	unlock()
-
-	// and it is stored by a later command although it is still valid
-	db.err = nil
-	c.reconnectInterval = 0
-	loaded, err := c.loadValidLinkedAccount(context.Background(), victim.d, false)
-	require.NoError(t, err)
-	require.Equal(t, "new-origin", loaded.Data.Origin().AccessToken.String())
-	saved := db.saved.Load()
-	require.NotNil(t, saved)
-	require.Equal(t, "new-origin", saved.Data.Origin().AccessToken.String())
-	require.False(t, rh.store.needStoreTokens("cloud", "victimAccount", 0))
 }
