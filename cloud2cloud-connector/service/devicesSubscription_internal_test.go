@@ -49,7 +49,7 @@ func (s *testSubscriber) Close() error {
 
 // newTestDevicesSubscription creates subscriptions with subscribers which receive nothing.
 func newTestDevicesSubscription(s *Store) *DevicesSubscription {
-	c := NewDevicesSubscription(context.Background(), nil, s, nil, nil, nil, 0, nil)
+	c := NewDevicesSubscription(context.Background(), tokensRefresher{store: s}, nil, nil, nil, 0)
 	c.newSubscriber = func(_, subCtx context.Context, d *deviceSubscription) (io.Closer, error) {
 		return &testSubscriber{d: d, ctxErr: subCtx.Err}, nil
 	}

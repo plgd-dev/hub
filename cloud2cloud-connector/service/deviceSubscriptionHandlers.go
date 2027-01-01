@@ -130,17 +130,17 @@ type DevicesSubscription struct {
 	data  map[string]*deviceSubscription // [userID.deviceID]
 }
 
-func NewDevicesSubscription(ctx context.Context, tracerProvider trace.TracerProvider, store *Store, rdClient pb.GrpcGatewayClient, raClient raService.ResourceAggregateClient, subscriber *subscriber.Subscriber, reconnectInterval time.Duration, provider tokenRefresher) *DevicesSubscription {
+func NewDevicesSubscription(ctx context.Context, refresher tokensRefresher, rdClient pb.GrpcGatewayClient, raClient raService.ResourceAggregateClient, subscriber *subscriber.Subscriber, reconnectInterval time.Duration) *DevicesSubscription {
 	c := &DevicesSubscription{
 		data:              make(map[string]*deviceSubscription),
-		store:             store,
+		store:             refresher.store,
 		rdClient:          rdClient,
 		raClient:          raClient,
 		reconnectInterval: reconnectInterval,
-		provider:          provider,
+		provider:          refresher.provider,
 		ctx:               ctx,
 		subscriber:        subscriber,
-		tracerProvider:    tracerProvider,
+		tracerProvider:    refresher.tracerProvider,
 	}
 	c.newSubscriber = c.newDeviceSubscriber
 	return c
