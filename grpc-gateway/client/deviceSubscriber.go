@@ -101,7 +101,8 @@ func NewDeviceSubscriptionHandlers(operations Operations) *DeviceSubscriptionHan
 
 // NewDeviceSubscriptionHandlersWithRetry creates handlers which deliver a command again when Operations return
 // ErrRetryCommand. The commands of one type for one resource are processed one at a time, and a command is skipped when a
-// newer one was already successfully processed.
+// newer one was already successfully processed. A skipped command is not confirmed, so its caller waits until the deadline
+// of the request.
 func NewDeviceSubscriptionHandlersWithRetry(operations Operations) *DeviceSubscriptionHandlers {
 	h := NewDeviceSubscriptionHandlers(operations)
 	h.commands = make(map[uint64]*commandState)
