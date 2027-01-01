@@ -25,7 +25,8 @@ import (
 )
 
 // ErrRetryCommand is returned (wrapped) by Operations when processing of the pending command must be repeated. The
-// command is delivered again with the next loading of the pending commands, unless a newer one was delivered meanwhile.
+// command is delivered again with the next loading of the pending commands, unless a newer command of the same type was
+// successfully processed for the resource meanwhile.
 var ErrRetryCommand = errors.New("retry command")
 
 type syncVersion struct {
@@ -33,6 +34,35 @@ type syncVersion struct {
 	dbVersion         uint64
 	natsVersion       uint64
 	natsVersionWasSet bool
+
+	// failed contains the versions which must be delivered again from the DB
+	failed map[uint64]struct{}
+	// succeeded is the newest successfully processed version
+	succeeded       uint64
+	succeededWasSet bool
+}
+
+// setResult stores the result of processing the version.
+func (v *syncVersion) setResult(version uint64, err error) {
+	if err == nil {
+		if !v.succeededWasSet || version > v.succeeded {
+			v.succeeded = version
+			v.succeededWasSet = true
+		}
+		for failed := range v.failed {
+			if failed < version {
+				delete(v.failed, failed)
+			}
+		}
+		return
+	}
+	if !errors.Is(err, ErrRetryCommand) || (v.succeededWasSet && version < v.succeeded) {
+		return
+	}
+	if v.failed == nil {
+		v.failed = make(map[uint64]struct{})
+	}
+	v.failed[version] = struct{}{}
 }
 
 type DeviceSubscriptionHandlers struct {
@@ -76,6 +106,12 @@ func (h *DeviceSubscriptionHandlers) wantToProcessEvent(key, eventVersion uint64
 		return true
 	}
 	if fromDB {
+		if _, failed := v.failed[eventVersion]; failed {
+			delete(v.failed, eventVersion)
+			v.dbVersion = max(v.dbVersion, eventVersion)
+			v.dbVersionWasSet = true
+			return true
+		}
 		if v.dbVersionWasSet && eventVersion <= v.dbVersion {
 			// the order of events from the DB is guaranteed
 			return false
@@ -101,26 +137,12 @@ func (h *DeviceSubscriptionHandlers) wantToProcessEvent(key, eventVersion uint64
 	return true
 }
 
-// forgetEvent allows the event to be processed again.
-func (h *DeviceSubscriptionHandlers) forgetEvent(key, eventVersion uint64) {
+func (h *DeviceSubscriptionHandlers) setEventResult(key, eventVersion uint64, err error) {
 	h.mutex.Lock()
 	defer h.mutex.Unlock()
-	v, ok := h.pendingCommandsVersion[key]
-	if !ok {
-		return
+	if v, ok := h.pendingCommandsVersion[key]; ok {
+		v.setResult(eventVersion, err)
 	}
-	forget := func(version *uint64, wasSet *bool) {
-		if !*wasSet || *version != eventVersion {
-			return
-		}
-		if eventVersion == 0 {
-			*wasSet = false
-			return
-		}
-		*version = eventVersion - 1
-	}
-	forget(&v.dbVersion, &v.dbVersionWasSet)
-	forget(&v.natsVersion, &v.natsVersionWasSet)
 }
 
 func (h *DeviceSubscriptionHandlers) processEvent(key, eventVersion uint64, fromDB bool, process func() error) error {
@@ -128,9 +150,7 @@ func (h *DeviceSubscriptionHandlers) processEvent(key, eventVersion uint64, from
 		return nil
 	}
 	err := process()
-	if errors.Is(err, ErrRetryCommand) {
-		h.forgetEvent(key, eventVersion)
-	}
+	h.setEventResult(key, eventVersion, err)
 	return err
 }
 
@@ -404,6 +424,9 @@ func (s *DeviceSubscriber) processPendingCommand(ctx context.Context, h *DeviceS
 func (s *DeviceSubscriber) coldStartPendingCommandsLocked(getContext func() (context.Context, context.CancelFunc), h *DeviceSubscriptionHandlers) error {
 	ctx, cancel := getContext()
 	defer cancel()
+	// releases the stream if it is not read to the end, the cancel function of the getContext can do nothing
+	ctx, cancelStream := context.WithCancel(ctx)
+	defer cancelStream()
 	resp, err := s.rdClient.GetPendingCommands(ctx, &pbGRPC.GetPendingCommandsRequest{
 		DeviceIdFilter: []string{s.deviceID},
 	})

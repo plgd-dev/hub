@@ -76,12 +76,14 @@ type pendingCommandsClient struct {
 	mutex    sync.Mutex
 	errs     []error // errors returned by the first calls
 	calls    int
+	lastCtx  context.Context
 }
 
-func (c *pendingCommandsClient) GetPendingCommands(context.Context, *pbGRPC.GetPendingCommandsRequest, ...grpc.CallOption) (grpc.ServerStreamingClient[pbGRPC.PendingCommand], error) {
+func (c *pendingCommandsClient) GetPendingCommands(ctx context.Context, _ *pbGRPC.GetPendingCommandsRequest, _ ...grpc.CallOption) (grpc.ServerStreamingClient[pbGRPC.PendingCommand], error) {
 	c.mutex.Lock()
 	defer c.mutex.Unlock()
 	c.calls++
+	c.lastCtx = ctx
 	if len(c.errs) > 0 {
 		err := c.errs[0]
 		c.errs = c.errs[1:]
@@ -216,11 +218,76 @@ func TestDeviceSubscriberRetriesCommandFromEventBus(t *testing.T) {
 	ops.mutex.Unlock()
 	require.ErrorIs(t, s.Handle(context.Background(), &testIter{events: []testEvent{{event: update}}}), ErrRetryCommand)
 	require.Eventually(t, func() bool { return len(ops.getProcessed()) == 3 }, 5*time.Second, time.Millisecond)
+}
 
-	// an older command is not processed after a newer one
-	h := s.getPendingCommandsHandler()
-	require.NoError(t, h.HandleResourceUpdatePending(context.Background(), newUpdatePending("/a", 4), false))
-	h.forgetEvent(toCRC64(update.GetResourceId().ToUUID().String()+update.EventType()), 3)
-	require.NoError(t, h.HandleResourceUpdatePending(context.Background(), newUpdatePending("/a", 3), true))
-	require.Len(t, ops.getProcessed(), 4)
+func TestDeviceSubscriptionHandlersRetry(t *testing.T) {
+	const eventBus, db = false, true
+	errRetry := fmt.Errorf("%w: test", ErrRetryCommand)
+	type delivery struct {
+		version uint64
+		fromDB  bool
+		err     error
+		skipped bool
+	}
+	tests := []struct {
+		name       string
+		deliveries []delivery
+	}{
+		{name: "two failed commands", deliveries: []delivery{
+			{version: 5, fromDB: eventBus, err: errRetry},
+			{version: 6, fromDB: eventBus, err: errRetry},
+			{version: 5, fromDB: db},
+			{version: 6, fromDB: db},
+			{version: 5, fromDB: db, skipped: true},
+			{version: 6, fromDB: db, skipped: true},
+		}},
+		{name: "failed again", deliveries: []delivery{
+			{version: 0, fromDB: db, err: errRetry},
+			{version: 0, fromDB: db, err: errRetry},
+			{version: 0, fromDB: eventBus, skipped: true},
+			{version: 0, fromDB: db},
+			{version: 0, fromDB: db, skipped: true},
+		}},
+		{name: "older after newer", deliveries: []delivery{
+			{version: 5, fromDB: eventBus, err: errRetry},
+			{version: 6, fromDB: eventBus},
+			{version: 5, fromDB: db, skipped: true},
+		}},
+		{name: "older after newer failed permanently", deliveries: []delivery{
+			{version: 5, fromDB: eventBus, err: errRetry},
+			{version: 6, fromDB: eventBus, err: status.Error(codes.InvalidArgument, "test")},
+			{version: 5, fromDB: db},
+			{version: 6, fromDB: db, skipped: true},
+		}},
+		{name: "older failed after newer succeeded", deliveries: []delivery{
+			{version: 6, fromDB: eventBus},
+			{version: 5, fromDB: eventBus, err: errRetry},
+			{version: 5, fromDB: db, skipped: true},
+		}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := NewDeviceSubscriptionHandlers(testOperations{})
+			for i, d := range tt.deliveries {
+				processed := false
+				err := h.processEvent(1, d.version, d.fromDB, func() error {
+					processed = true
+					return d.err
+				})
+				require.Equal(t, !d.skipped, processed, "delivery %v", i)
+				require.Equal(t, d.err, err)
+			}
+		})
+	}
+}
+
+func TestDeviceSubscriberReleasesStream(t *testing.T) {
+	ops := &retryOperations{errs: map[string][]error{"/a": {fmt.Errorf("%w: test", ErrRetryCommand)}}}
+	client := &pendingCommandsClient{commands: []*events.ResourceUpdatePending{newUpdatePending("/a", 1)}}
+	s := &DeviceSubscriber{rdClient: client, tracerProvider: noop.NewTracerProvider()}
+	getContext := func() (context.Context, context.CancelFunc) {
+		return context.Background(), func() { /* like the connector */ }
+	}
+	require.Error(t, s.coldStartPendingCommandsLocked(getContext, NewDeviceSubscriptionHandlers(ops)))
+	require.Error(t, client.lastCtx.Err())
 }
