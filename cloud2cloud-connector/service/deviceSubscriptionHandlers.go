@@ -193,11 +193,12 @@ func (c *DevicesSubscription) loadValidLinkedAccount(ctx context.Context, d *dev
 	}
 	valid := linkedAccount.Data.Origin().IsValidAccessToken() && (!needTarget || linkedAccount.Data.Target().IsValidAccessToken())
 	// refreshed tokens which are only in the memory are stored by the next refresh
-	if valid && c.store.areTokensStored(linkedAccount.LinkedCloudID, linkedAccount.ID) {
+	if valid && !c.store.needStoreTokens(linkedAccount.LinkedCloudID, linkedAccount.ID, c.reconnectInterval) {
 		return linkedAccount, nil
 	}
-	// all devices of the linked account use the same tokens, so a failed refresh is not repeated by each of them
-	refreshed, err := refreshTokensWithBackoff(ctx, c.tracerProvider, linkedAccount, d.linkedCloud, c.provider, c.store, c.reconnectInterval)
+	// all devices of the linked account use the same tokens, so a failed attempt is not repeated by each of them
+	r := tokensRefresher{provider: c.provider, store: c.store, tracerProvider: c.tracerProvider}
+	refreshed, err := r.refresh(ctx, linkedAccount, d.linkedCloud, refreshOptions{backoff: c.reconnectInterval, originOnly: !needTarget})
 	if err == nil {
 		return refreshed, nil
 	}

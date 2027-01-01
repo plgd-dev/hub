@@ -38,11 +38,13 @@ func (p *testOriginProvider) Refresh(ctx context.Context, refreshToken string) (
 // savingDB keeps the last stored linked account.
 type savingDB struct {
 	testDB
-	saved atomic.Pointer[store.LinkedAccount]
-	err   error
+	saved    atomic.Pointer[store.LinkedAccount]
+	attempts atomic.Int32
+	err      error
 }
 
 func (d *savingDB) UpdateLinkedAccount(ctx context.Context, l store.LinkedAccount) error {
+	d.attempts.Add(1)
 	if err := errors.Join(ctx.Err(), d.err); err != nil {
 		return err
 	}

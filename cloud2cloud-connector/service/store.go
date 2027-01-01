@@ -95,10 +95,10 @@ func (s *Store) LoadLinkedAccount(cloudID, linkedAccountID string) (store.Linked
 	return linkedAccount.LinkedAccount(), true
 }
 
-// areTokensStored returns false when storing the refreshed tokens of the linked account to the database failed.
-func (s *Store) areTokensStored(cloudID, linkedAccountID string) bool {
+// needStoreTokens returns true when storing the refreshed tokens of the linked account failed and has to be repeated.
+func (s *Store) needStoreTokens(cloudID, linkedAccountID string, backoff time.Duration) bool {
 	_, data, err := s.cache.loadLinkedAccount(cloudID, linkedAccountID)
-	return err != nil || !data.tokensNotStored.Load()
+	return err == nil && data.needStoreTokens(backoff)
 }
 
 // lockLinkedAccountTokens waits until nobody else refreshes the tokens of the linked account and returns its cached
@@ -151,8 +151,11 @@ func (s *Store) storeRefreshedTokens(ctx context.Context, data *LinkedAccountDat
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeRefreshedTokensTimeout)
 	defer cancel()
 	err := s.db.UpdateLinkedAccount(ctx, linkedAccount)
-	data.tokensNotStored.Store(err != nil)
-	if err != nil {
+	if err == nil {
+		data.storeFailedAt.Store(nil)
+	} else {
+		now := time.Now()
+		data.storeFailedAt.Store(&now)
 		log.Errorf("cannot store refreshed tokens of linked account %v to the database: %w", linkedAccount.ID, err)
 	}
 	return nil

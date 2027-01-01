@@ -228,8 +228,8 @@ type LinkedAccountData struct {
 	devices *kitSync.Map
 	// refreshSem serializes refreshing of the tokens
 	refreshSem *semaphore.Weighted
-	// tokensNotStored is set when storing the refreshed tokens to the database failed
-	tokensNotStored atomic.Bool
+	// storeFailedAt is the time when storing the refreshed tokens to the database failed, nil when they are stored
+	storeFailedAt atomic.Pointer[time.Time]
 	// refreshFailedAt is the time of the last failed refresh, zero after a successful one (guarded by refreshSem)
 	refreshFailedAt time.Time
 
@@ -237,6 +237,13 @@ type LinkedAccountData struct {
 	linkedAccount store.LinkedAccount
 	isSubscribed  bool
 	subscription  Subscription
+}
+
+// needStoreTokens returns true when the refreshed tokens are not in the database and the last attempt to store them is
+// older than backoff.
+func (d *LinkedAccountData) needStoreTokens(backoff time.Duration) bool {
+	failedAt := d.storeFailedAt.Load()
+	return failedAt != nil && time.Since(*failedAt) >= backoff
 }
 
 func NewLinkedAccountData(linkedAccount store.LinkedAccount) *LinkedAccountData {

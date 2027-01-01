@@ -449,24 +449,35 @@ func TestPendingCommandsStoreRefreshedTokens(t *testing.T) {
 	victim, _, _ := addTestDevices(t, rh)
 	account, ok := rh.store.LoadLinkedAccount("cloud", "victimAccount")
 	require.True(t, ok)
-	account.Data = account.Data.SetOrigin(expire(account.Data.Origin()))
+	// the target token is not needed, so it is not refreshed (the test cloud has no token endpoint)
+	account.Data = account.Data.SetOrigin(expire(account.Data.Origin())).SetTarget(expire(account.Data.Target()))
 	require.NoError(t, rh.store.UpdateLinkedAccount(context.Background(), account))
 	db.saved.Store(nil)
+	db.attempts.Store(0)
 
 	// the refreshed token is used from the memory when the database fails
 	db.err = errors.New("not available")
-	loaded, err := c.loadValidLinkedAccount(context.Background(), victim.d, false)
-	require.NoError(t, err)
-	require.Equal(t, "new-origin", loaded.Data.Origin().AccessToken.String())
+	for range 3 {
+		loaded, err := c.loadValidLinkedAccount(context.Background(), victim.d, false)
+		require.NoError(t, err)
+		require.Equal(t, "new-origin", loaded.Data.Origin().AccessToken.String())
+	}
 	require.Nil(t, db.saved.Load())
+	// the commands do not wait for the database until the backoff expires
+	require.Equal(t, int32(1), db.attempts.Load())
+	data, unlock, err := rh.store.lockLinkedAccountTokens(context.Background(), "cloud", "victimAccount")
+	require.NoError(t, err)
+	require.True(t, data.refreshFailedAt.IsZero())
+	unlock()
 
-	// and it is stored by the next command although it is still valid
+	// and it is stored by a later command although it is still valid
 	db.err = nil
-	loaded, err = c.loadValidLinkedAccount(context.Background(), victim.d, false)
+	c.reconnectInterval = 0
+	loaded, err := c.loadValidLinkedAccount(context.Background(), victim.d, false)
 	require.NoError(t, err)
 	require.Equal(t, "new-origin", loaded.Data.Origin().AccessToken.String())
 	saved := db.saved.Load()
 	require.NotNil(t, saved)
 	require.Equal(t, "new-origin", saved.Data.Origin().AccessToken.String())
-	require.True(t, rh.store.areTokensStored("cloud", "victimAccount"))
+	require.False(t, rh.store.needStoreTokens("cloud", "victimAccount", 0))
 }
