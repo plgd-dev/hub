@@ -3,13 +3,13 @@ package service
 import (
 	"context"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
+	grpcClient "github.com/plgd-dev/hub/v2/grpc-gateway/client"
 	kitNetGrpc "github.com/plgd-dev/hub/v2/pkg/net/grpc"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/commands"
 	raEvents "github.com/plgd-dev/hub/v2/resource-aggregate/events"
@@ -18,6 +18,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"go.opentelemetry.io/otel/trace/noop"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
 const (
@@ -163,10 +165,11 @@ func TestDevicesSubscriptionAddFails(t *testing.T) {
 type confirmRAClient struct {
 	raService.ResourceAggregateClient
 	tokens []string
+	err    error
 }
 
 func (c *confirmRAClient) ConfirmResourceUpdate(ctx context.Context, _ *commands.ConfirmResourceUpdateRequest, _ ...grpc.CallOption) (*commands.ConfirmResourceUpdateResponse, error) {
-	if err := ctx.Err(); err != nil {
+	if err := errors.Join(ctx.Err(), c.err); err != nil {
 		return nil, err
 	}
 	token, err := kitNetGrpc.TokenFromOutgoingMD(ctx)
@@ -197,8 +200,7 @@ func TestDevicesSubscriptionOperations(t *testing.T) {
 	defer target.Close()
 	d.linkedCloud.Endpoint.URL = target.URL
 
-	redelivered := 0
-	ops := c.newOperations(d, func() { redelivered++ })
+	ops := c.newOperations(d)
 	event := &raEvents.ResourceUpdatePending{ResourceId: commands.NewResourceID(testDeviceID1, "/light"), Content: &commands.Content{}}
 	ctxToken := func() string {
 		ctx, cancel := ops.GetContext()
@@ -222,11 +224,15 @@ func TestDevicesSubscriptionOperations(t *testing.T) {
 	require.Equal(t, []string{testOriginAccessToken, "new-origin"}, raClient.tokens)
 	require.Equal(t, []string{AuthorizationBearerPrefix + testTargetAccessToken, AuthorizationBearerPrefix + "new-target"}, targetTokens)
 
-	// a failed command is delivered again, a command which is not supported is not
-	ops.OnDeviceSubscriberReconnectError(errors.New("test"))
-	require.Equal(t, 1, redelivered)
-	ops.OnDeviceSubscriberReconnectError(fmt.Errorf("test: %w", ops.CreateResource(context.Background(), nil)))
-	require.Equal(t, 1, redelivered)
+	// only a command which failed temporarily is delivered again
+	for code, retry := range map[codes.Code]bool{codes.Unauthenticated: true, codes.Unavailable: true, codes.InvalidArgument: false, codes.ResourceExhausted: false} {
+		raClient.err = status.Error(code, "test")
+		err := ops.UpdateResource(context.Background(), event)
+		require.Error(t, err)
+		require.Equal(t, retry, errors.Is(err, grpcClient.ErrRetryCommand), code)
+	}
+	raClient.err = nil
+	targetTokens = nil
 
 	// a command in progress is not confirmed after the subscription is closed
 	onRequest = func() {
@@ -234,11 +240,11 @@ func TestDevicesSubscriptionOperations(t *testing.T) {
 		assert.NoError(t, err)
 		assert.NoError(t, c.DeleteLinkedAccounts("victimAccount"))
 	}
-	require.Error(t, ops.UpdateResource(context.Background(), event))
+	err := ops.UpdateResource(context.Background(), event)
+	require.Error(t, err)
+	require.NotErrorIs(t, err, grpcClient.ErrRetryCommand)
 	require.Len(t, raClient.tokens, 2)
 	// and new commands are not sent
 	require.Error(t, ops.UpdateResource(context.Background(), event))
-	require.Len(t, targetTokens, 3)
-	ops.OnDeviceSubscriberReconnectError(errors.New("test"))
-	require.Equal(t, 1, redelivered)
+	require.Len(t, targetTokens, 1)
 }

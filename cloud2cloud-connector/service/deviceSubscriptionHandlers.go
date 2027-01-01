@@ -21,9 +21,11 @@ import (
 	raEvents "github.com/plgd-dev/hub/v2/resource-aggregate/events"
 	raService "github.com/plgd-dev/hub/v2/resource-aggregate/service"
 	"go.opentelemetry.io/otel/trace"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 )
 
-var errNotSupported = errors.New("not supported")
+const NOT_SUPPORTED_ERR = "not supported"
 
 type deviceSubscriptionHandlers struct {
 	onResourceUpdatePending   func(ctx context.Context, val *raEvents.ResourceUpdatePending) error
@@ -45,15 +47,15 @@ func (h deviceSubscriptionHandlers) RetrieveResource(ctx context.Context, event 
 }
 
 func (h deviceSubscriptionHandlers) DeleteResource(context.Context, *raEvents.ResourceDeletePending) error {
-	return errNotSupported
+	return errors.New(NOT_SUPPORTED_ERR)
 }
 
 func (h deviceSubscriptionHandlers) CreateResource(context.Context, *raEvents.ResourceCreatePending) error {
-	return errNotSupported
+	return errors.New(NOT_SUPPORTED_ERR)
 }
 
 func (h deviceSubscriptionHandlers) UpdateDeviceMetadata(context.Context, *raEvents.DeviceMetadataUpdatePending) error {
-	return errNotSupported
+	return errors.New(NOT_SUPPORTED_ERR)
 }
 
 func (h deviceSubscriptionHandlers) OnDeviceSubscriberReconnectError(err error) {
@@ -176,8 +178,22 @@ func (c *DevicesSubscription) loadLinkedAccount(d *deviceSubscription) (store.Li
 	return linkedAccount, nil
 }
 
-// withLinkedAccount calls process with the current linked account. The context is canceled when the subscription is
-// closed.
+// isTemporaryError returns true when the command can succeed later, e.g. after the token is refreshed.
+func isTemporaryError(err error) bool {
+	var grpcStatus interface{ GRPCStatus() *status.Status }
+	if !errors.As(err, &grpcStatus) {
+		return false
+	}
+	switch grpcStatus.GRPCStatus().Code() {
+	case codes.Unavailable, codes.Unauthenticated, codes.DeadlineExceeded, codes.Aborted, codes.Internal:
+		return true
+	default:
+		return false
+	}
+}
+
+// withLinkedAccount processes a pending command with the current linked account. The context is canceled when the
+// subscription is closed. The command is delivered again after a temporary error.
 func (c *DevicesSubscription) withLinkedAccount(ctx context.Context, d *deviceSubscription, process func(ctx context.Context, linkedAccount store.LinkedAccount) error) error {
 	linkedAccount, err := c.loadLinkedAccount(d)
 	if err != nil {
@@ -187,12 +203,14 @@ func (c *DevicesSubscription) withLinkedAccount(ctx context.Context, d *deviceSu
 	defer cancel()
 	stop := context.AfterFunc(d.ctx, cancel)
 	defer stop()
-	return process(ctx, linkedAccount)
+	err = process(ctx, linkedAccount)
+	if isTemporaryError(err) {
+		return fmt.Errorf("%w: %w", grpcClient.ErrRetryCommand, err)
+	}
+	return err
 }
 
-// newOperations returns the handlers of the pending commands. The function redeliver is called when a pending command
-// or loading of the pending commands failed and all pending commands must be delivered again.
-func (c *DevicesSubscription) newOperations(d *deviceSubscription, redeliver func()) deviceSubscriptionHandlers {
+func (c *DevicesSubscription) newOperations(d *deviceSubscription) deviceSubscriptionHandlers {
 	return deviceSubscriptionHandlers{
 		onResourceUpdatePending: func(ctx context.Context, val *raEvents.ResourceUpdatePending) error {
 			return c.withLinkedAccount(ctx, d, func(ctx context.Context, linkedAccount store.LinkedAccount) error {
@@ -209,10 +227,8 @@ func (c *DevicesSubscription) newOperations(d *deviceSubscription, redeliver fun
 				// the subscription is being closed
 				return
 			}
+			// the subscriber stays subscribed and loads the pending commands again
 			log.Errorf("cannot process pending commands of device %v: %w", d.deviceID, err)
-			if !errors.Is(err, errNotSupported) {
-				redeliver()
-			}
 		},
 		getContext: func() (context.Context, context.CancelFunc) {
 			// without a token the request is refused
@@ -228,13 +244,7 @@ func (c *DevicesSubscription) newOperations(d *deviceSubscription, redeliver fun
 }
 
 func (c *DevicesSubscription) newDeviceSubscriber(ctx context.Context, d *deviceSubscription) (io.Closer, error) {
-	var deviceSubscriber *grpcClient.DeviceSubscriber
-	var operations deviceSubscriptionHandlers
-	operations = c.newOperations(d, func() {
-		// The handlers remember the delivered commands and skip them when the subscriber retries, so a failed command is
-		// delivered again only to new handlers. The subscriber uses them after its next retry.
-		deviceSubscriber.SubscribeToPendingCommands(d.ctx, grpcClient.NewDeviceSubscriptionHandlers(operations))
-	})
+	operations := c.newOperations(d)
 	deviceSubscriber, err := grpcClient.NewDeviceSubscriber(operations.GetContext, d.userID, d.deviceID, func() func() (when time.Time, err error) {
 		var count uint64
 		delayFn := pkgTime.GetRandomDelayGenerator(c.reconnectInterval / 4)

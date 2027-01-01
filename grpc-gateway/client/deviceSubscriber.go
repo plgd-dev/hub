@@ -24,6 +24,10 @@ import (
 	"google.golang.org/grpc/status"
 )
 
+// ErrRetryCommand is returned (wrapped) by Operations when processing of the pending command must be repeated. The
+// command is delivered again with the next loading of the pending commands, unless a newer one was delivered meanwhile.
+var ErrRetryCommand = errors.New("retry command")
+
 type syncVersion struct {
 	dbVersionWasSet   bool
 	dbVersion         uint64
@@ -97,6 +101,39 @@ func (h *DeviceSubscriptionHandlers) wantToProcessEvent(key, eventVersion uint64
 	return true
 }
 
+// forgetEvent allows the event to be processed again.
+func (h *DeviceSubscriptionHandlers) forgetEvent(key, eventVersion uint64) {
+	h.mutex.Lock()
+	defer h.mutex.Unlock()
+	v, ok := h.pendingCommandsVersion[key]
+	if !ok {
+		return
+	}
+	forget := func(version *uint64, wasSet *bool) {
+		if !*wasSet || *version != eventVersion {
+			return
+		}
+		if eventVersion == 0 {
+			*wasSet = false
+			return
+		}
+		*version = eventVersion - 1
+	}
+	forget(&v.dbVersion, &v.dbVersionWasSet)
+	forget(&v.natsVersion, &v.natsVersionWasSet)
+}
+
+func (h *DeviceSubscriptionHandlers) processEvent(key, eventVersion uint64, fromDB bool, process func() error) error {
+	if !h.wantToProcessEvent(key, eventVersion, fromDB) {
+		return nil
+	}
+	err := process()
+	if errors.Is(err, ErrRetryCommand) {
+		h.forgetEvent(key, eventVersion)
+	}
+	return err
+}
+
 func toCRC64(v string) uint64 {
 	c := crc64.New(crc64.MakeTable(crc64.ISO))
 	c.Write([]byte(v))
@@ -104,11 +141,9 @@ func toCRC64(v string) uint64 {
 }
 
 func (h *DeviceSubscriptionHandlers) HandleResourceUpdatePending(ctx context.Context, val *events.ResourceUpdatePending, fromDB bool) error {
-	if !h.wantToProcessEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB) {
-		return nil
-	}
-
-	err := h.operations.UpdateResource(ctx, val)
+	err := h.processEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB, func() error {
+		return h.operations.UpdateResource(ctx, val)
+	})
 	if err != nil {
 		return fmt.Errorf("unable to update resource %v: %w", val, err)
 	}
@@ -116,11 +151,9 @@ func (h *DeviceSubscriptionHandlers) HandleResourceUpdatePending(ctx context.Con
 }
 
 func (h *DeviceSubscriptionHandlers) HandleResourceRetrievePending(ctx context.Context, val *events.ResourceRetrievePending, fromDB bool) error {
-	if !h.wantToProcessEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB) {
-		return nil
-	}
-
-	err := h.operations.RetrieveResource(ctx, val)
+	err := h.processEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB, func() error {
+		return h.operations.RetrieveResource(ctx, val)
+	})
 	if err != nil {
 		return fmt.Errorf("unable to retrieve resource %v: %w", val, err)
 	}
@@ -128,11 +161,9 @@ func (h *DeviceSubscriptionHandlers) HandleResourceRetrievePending(ctx context.C
 }
 
 func (h *DeviceSubscriptionHandlers) HandleResourceDeletePending(ctx context.Context, val *events.ResourceDeletePending, fromDB bool) error {
-	if !h.wantToProcessEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB) {
-		return nil
-	}
-
-	err := h.operations.DeleteResource(ctx, val)
+	err := h.processEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB, func() error {
+		return h.operations.DeleteResource(ctx, val)
+	})
 	if err != nil {
 		return fmt.Errorf("unable to delete resource %v: %w", val, err)
 	}
@@ -140,11 +171,9 @@ func (h *DeviceSubscriptionHandlers) HandleResourceDeletePending(ctx context.Con
 }
 
 func (h *DeviceSubscriptionHandlers) HandleResourceCreatePending(ctx context.Context, val *events.ResourceCreatePending, fromDB bool) error {
-	if !h.wantToProcessEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB) {
-		return nil
-	}
-
-	err := h.operations.CreateResource(ctx, val)
+	err := h.processEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB, func() error {
+		return h.operations.CreateResource(ctx, val)
+	})
 	if err != nil {
 		return fmt.Errorf("unable to create resource %v: %w", val, err)
 	}
@@ -152,11 +181,9 @@ func (h *DeviceSubscriptionHandlers) HandleResourceCreatePending(ctx context.Con
 }
 
 func (h *DeviceSubscriptionHandlers) HandleDeviceMetadataUpdatePending(ctx context.Context, val *events.DeviceMetadataUpdatePending, fromDB bool) error {
-	if !h.wantToProcessEvent(toCRC64(val.AggregateID()+val.EventType()), val.Version(), fromDB) {
-		return nil
-	}
-
-	err := h.operations.UpdateDeviceMetadata(ctx, val)
+	err := h.processEvent(toCRC64(val.AggregateID()+val.EventType()), val.Version(), fromDB, func() error {
+		return h.operations.UpdateDeviceMetadata(ctx, val)
+	})
 	if err != nil {
 		return fmt.Errorf("unable to update device metadata %v: %w", val, err)
 	}
@@ -239,7 +266,8 @@ func (s *DeviceSubscriber) tryReconnectToGRPC(getContext func() (context.Context
 	}
 
 	if s.pendingCommandsHandler == nil {
-		return false
+		// nothing to do until the handler is set, the pending commands are loaded then
+		return true
 	}
 
 	err := s.coldStartPendingCommandsLocked(getContext, s.pendingCommandsHandler)
@@ -298,7 +326,6 @@ func (s *DeviceSubscriber) reconnect() {
 			return
 		}
 		nextRetry := s.factoryRetry()
-	LOOP_TRY_RECONNECT_TO_GRPC:
 		for !s.tryReconnectToGRPC(getContext, wantToSetPendingCommandsHandler, pendingCommandsHandler) {
 			when, err := nextRetry()
 			if err != nil {
@@ -307,7 +334,7 @@ func (s *DeviceSubscriber) reconnect() {
 			}
 			select {
 			case <-s.reconnectChan:
-				break LOOP_TRY_RECONNECT_TO_GRPC
+				// try it immediately
 			case <-s.done:
 				return
 			case <-time.After(time.Until(when)):
@@ -472,6 +499,10 @@ func (s *DeviceSubscriber) Handle(ctx context.Context, iter eventbus.Iter) (err 
 		}
 		err := sendEvent(ctx, pendingCommandsHandler, ev)
 		if err != nil {
+			if errors.Is(err, ErrRetryCommand) {
+				// the command is delivered again with the pending commands
+				s.triggerReconnect()
+			}
 			return err
 		}
 	}

@@ -18,10 +18,17 @@ import (
 
 // testOriginProvider refreshes the origin token.
 type testOriginProvider struct {
-	used sync.Map
+	used      sync.Map
+	onRefresh func()
 }
 
-func (p *testOriginProvider) Refresh(_ context.Context, refreshToken string) (*oauth2.Token, error) {
+func (p *testOriginProvider) Refresh(ctx context.Context, refreshToken string) (*oauth2.Token, error) {
+	if p.onRefresh != nil {
+		p.onRefresh()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if _, used := p.used.LoadOrStore(refreshToken, true); used {
 		return nil, errors.New("refresh token was already used")
 	}
@@ -165,13 +172,23 @@ func TestRefreshTokensAreNotLost(t *testing.T) {
 	require.Equal(t, "new-origin", saved.Data.Origin().AccessToken.String())
 	refresh()
 	require.Nil(t, db.saved.Load())
+}
 
-	// the tokens are stored also when the caller is canceled
-	data, unlock, err := s.lockLinkedAccountTokens(context.Background(), "cloud", "account")
+func TestRefreshTokensCallerCanceled(t *testing.T) {
+	cloud := newTestLinkedCloud("cloud", "creator")
+	account := newTestLinkedAccount("account", "user")
+	account.Data = account.Data.SetOrigin(expire(account.Data.Origin()))
+	db := &savingDB{}
+	s := &Store{cache: NewCache(), db: db}
+	s.cache.LoadOrCreateCloud(cloud)
+	_, _, err := s.cache.LoadOrCreateLinkedAccount(account)
 	require.NoError(t, err)
-	defer unlock()
+
 	ctx, cancel := context.WithCancel(context.Background())
-	cancel()
-	require.NoError(t, s.storeRefreshedTokens(ctx, data, data.LinkedAccount()))
-	require.NotNil(t, db.saved.Load())
+	defer cancel()
+	_, err = refreshTokens(ctx, noop.NewTracerProvider(), account, cloud, &testOriginProvider{onRefresh: cancel}, s)
+	require.NoError(t, err)
+	saved := db.saved.Load()
+	require.NotNil(t, saved)
+	require.Equal(t, "new-origin", saved.Data.Origin().AccessToken.String())
 }

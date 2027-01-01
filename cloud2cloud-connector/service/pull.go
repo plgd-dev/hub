@@ -368,6 +368,8 @@ func (p *pullDevicesHandler) getDevicesWithResourceValues(ctx context.Context, l
 	return errors.Join(errs...)
 }
 
+const refreshTokensTimeout = 30 * time.Second
+
 type tokenRefresher interface {
 	Refresh(ctx context.Context, refreshToken string) (*oauth2.Token, error)
 }
@@ -381,6 +383,9 @@ func refreshTokens(ctx context.Context, traceProvider trace.TracerProvider, link
 		return store.LinkedAccount{}, fmt.Errorf("cannot refresh tokens: %w", err)
 	}
 	defer unlock()
+	// a refresh token can be used only once, so a started refresh is finished also when the caller is canceled
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), refreshTokensTimeout)
+	defer cancel()
 	linkedAccount, ok := s.LoadLinkedAccount(linkedAccount.LinkedCloudID, linkedAccount.ID)
 	if !ok {
 		return store.LinkedAccount{}, errors.New("cannot refresh tokens: linked account not found")
