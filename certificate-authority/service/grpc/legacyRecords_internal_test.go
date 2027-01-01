@@ -86,6 +86,49 @@ func TestSignBeforeLegacyRecordsMigrated(t *testing.T) {
 	}
 }
 
+// blockingBackfillStore blocks the backfill until it is released or canceled.
+type blockingBackfillStore struct {
+	*memStore
+	release chan struct{}
+}
+
+func (s *blockingBackfillStore) BackfillDeviceIDs(ctx context.Context, deviceIDFromCommonName func(string) (string, bool)) (int64, error) {
+	select {
+	case <-ctx.Done():
+		return 0, ctx.Err()
+	case <-s.release:
+		return s.memStore.BackfillDeviceIDs(ctx, deviceIDFromCommonName)
+	}
+}
+
+func TestStartIsNotBlockedByLegacyRecordsMigration(t *testing.T) {
+	oldWait := legacyRecordsStartWait
+	legacyRecordsStartWait = 10 * time.Millisecond
+	defer func() {
+		legacyRecordsStartWait = oldWait
+	}()
+	start := func() (*CertificateAuthorityServer, *blockingBackfillStore) {
+		s := &blockingBackfillStore{memStore: newMemStore(), release: make(chan struct{})}
+		ca := newTestCertificateAuthorityServer(t, newMemStore(), uuid.NewString())
+		ca.store = s
+		ca.legacyRecords.migrated.Store(false)
+		ca.startLegacyRecordsMigration()
+		return ca, s
+	}
+
+	// the migration continues after the start
+	ca, s := start()
+	defer ca.stopLegacyRecordsMigration()
+	require.False(t, ca.legacyRecords.migrated.Load())
+	close(s.release)
+	require.Eventually(t, ca.legacyRecords.migrated.Load, 5*time.Second, time.Millisecond)
+
+	// the migration is canceled when the service is closed
+	ca, _ = start()
+	ca.stopLegacyRecordsMigration()
+	require.False(t, ca.legacyRecords.migrated.Load())
+}
+
 func TestSignLegacyOwnerInMixedCase(t *testing.T) {
 	for name, fn := range testSignFuncs {
 		t.Run(name, func(t *testing.T) {

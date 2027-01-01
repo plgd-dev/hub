@@ -239,7 +239,8 @@ func (s *DeviceSubscriber) tryReconnectToGRPC(getContext func() (context.Context
 	}
 
 	if s.pendingCommandsHandler == nil {
-		return false
+		// nothing to do until the handler is set, the pending commands are loaded then
+		return true
 	}
 
 	err := s.coldStartPendingCommandsLocked(getContext, s.pendingCommandsHandler)
@@ -298,7 +299,6 @@ func (s *DeviceSubscriber) reconnect() {
 			return
 		}
 		nextRetry := s.factoryRetry()
-	LOOP_TRY_RECONNECT_TO_GRPC:
 		for !s.tryReconnectToGRPC(getContext, wantToSetPendingCommandsHandler, pendingCommandsHandler) {
 			when, err := nextRetry()
 			if err != nil {
@@ -307,7 +307,7 @@ func (s *DeviceSubscriber) reconnect() {
 			}
 			select {
 			case <-s.reconnectChan:
-				break LOOP_TRY_RECONNECT_TO_GRPC
+				// try it immediately
 			case <-s.done:
 				return
 			case <-time.After(time.Until(when)):

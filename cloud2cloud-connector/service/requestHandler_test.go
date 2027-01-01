@@ -111,8 +111,9 @@ func newTestRequestHandler(t *testing.T, administrators ...string) *RequestHandl
 		maxEventAge:        DefaultMaxEventAge,
 		store:              s,
 		subManager: &SubscriptionManager{
-			store: s,
-			cache: cache.NewCache[string, SubscriptionData](),
+			store:               s,
+			cache:               cache.NewCache[string, SubscriptionData](),
+			devicesSubscription: newTestDevicesSubscription(s),
 		},
 		tracerProvider: noop.NewTracerProvider(),
 	}

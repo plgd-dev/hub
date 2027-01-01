@@ -3,14 +3,22 @@ package service
 import (
 	"context"
 	"errors"
+	"sync"
+	"time"
 
 	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
 	"github.com/plgd-dev/hub/v2/pkg/log"
 )
 
+const storeRefreshedTokensTimeout = 10 * time.Second
+
 type Store struct {
 	cache *Cache
 	db    store.Store
+	// refreshing is locked for reading while tokens are refreshed
+	refreshing sync.RWMutex
+	// closing refuses new refreshes (guarded by refreshing)
+	closing bool
 }
 
 type cloudLoader struct {
@@ -89,6 +97,42 @@ func (s *Store) LoadLinkedAccount(cloudID, linkedAccountID string) (store.Linked
 	return linkedAccount.LinkedAccount(), true
 }
 
+// needStoreTokens returns true when storing the refreshed tokens of the linked account failed and has to be repeated.
+func (s *Store) needStoreTokens(cloudID, linkedAccountID string, backoff time.Duration) bool {
+	_, data, err := s.cache.loadLinkedAccount(cloudID, linkedAccountID)
+	return err == nil && data.needStoreTokens(backoff)
+}
+
+// lockLinkedAccountTokens waits until nobody else refreshes the tokens of the linked account and returns its cached
+// data. The returned function must be called when the tokens are stored.
+func (s *Store) lockLinkedAccountTokens(ctx context.Context, cloudID, linkedAccountID string) (*LinkedAccountData, func(), error) {
+	_, data, err := s.cache.loadLinkedAccount(cloudID, linkedAccountID)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err = data.refreshSem.Acquire(ctx, 1); err != nil {
+		return nil, nil, err
+	}
+	s.refreshing.RLock()
+	if s.closing {
+		s.refreshing.RUnlock()
+		data.refreshSem.Release(1)
+		return nil, nil, errors.New("the service is being closed")
+	}
+	return data, func() {
+		s.refreshing.RUnlock()
+		data.refreshSem.Release(1)
+	}, nil
+}
+
+// waitForRefreshes waits until the started refreshes are finished and refuses new ones. Without storing the new tokens
+// before the database is closed, only the already used refresh tokens would be left.
+func (s *Store) waitForRefreshes() {
+	s.refreshing.Lock()
+	defer s.refreshing.Unlock()
+	s.closing = true
+}
+
 func (s *Store) LoadOrCreateLinkedAccount(ctx context.Context, linkedAccount store.LinkedAccount) (store.LinkedAccount, bool, error) {
 	err := s.db.InsertLinkedAccount(ctx, linkedAccount)
 	if err != nil {
@@ -103,6 +147,26 @@ func (s *Store) UpdateLinkedAccount(ctx context.Context, linkedAccount store.Lin
 		return err
 	}
 	return s.cache.UpdateLinkedAccount(linkedAccount)
+}
+
+// storeRefreshedTokens stores the linked account with refreshed tokens. The previous refresh token cannot be used
+// again, so the tokens are stored also when the caller is canceled. If the database fails, they are used from the cache
+// and the next refreshTokens stores them. The tokens of the linked account must be locked.
+func (s *Store) storeRefreshedTokens(ctx context.Context, data *LinkedAccountData, linkedAccount store.LinkedAccount) error {
+	if err := s.cache.UpdateLinkedAccount(linkedAccount); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), storeRefreshedTokensTimeout)
+	defer cancel()
+	err := s.db.UpdateLinkedAccount(ctx, linkedAccount)
+	if err == nil {
+		data.storeFailedAt.Store(nil)
+	} else {
+		now := time.Now()
+		data.storeFailedAt.Store(&now)
+		log.Errorf("cannot store refreshed tokens of linked account %v to the database: %w", linkedAccount.ID, err)
+	}
+	return nil
 }
 
 func (s *Store) LoadOrCreateSubscription(sub Subscription) (SubscriptionData, bool, error) {

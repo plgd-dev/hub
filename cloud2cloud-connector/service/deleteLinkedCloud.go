@@ -3,7 +3,9 @@ package service
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/gorilla/mux"
@@ -23,6 +25,10 @@ func (rh *RequestHandler) deleteLinkedCloud(r *http.Request) (int, error) {
 		return http.StatusForbidden, errors.New("permission denied")
 	}
 	cloud, err := rh.store.PullOutCloud(r.Context(), linkedCloudID)
+	if cloud != nil {
+		// also on error: the cloud is not used anymore, even if it cannot be removed from the database
+		rh.deletePendingCommandsSubscriptions(slices.Collect(maps.Keys(cloud.DumpLinkedAccounts()))...)
+	}
 	if err != nil {
 		return http.StatusBadRequest, err
 	}

@@ -73,7 +73,8 @@ func updateDeviceResource(ctx context.Context, tracerProvider trace.TracerProvid
 	return respContentType, respContent, commands.Status_OK, nil
 }
 
-func updateResource(ctx context.Context, tracerProvider trace.TracerProvider, raClient raService.ResourceAggregateClient, e *raEvents.ResourceUpdatePending, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud) error {
+// updateResource sends the update to the linked cloud and returns the confirmation of its result.
+func updateResource(ctx context.Context, tracerProvider trace.TracerProvider, raClient raService.ResourceAggregateClient, e *raEvents.ResourceUpdatePending, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud) confirmCommand {
 	deviceID := e.GetResourceId().GetDeviceId()
 	href := e.GetResourceId().GetHref()
 	contentType, content, status, err := updateDeviceResource(ctx, tracerProvider, deviceID, href, e.GetContent().GetContentType(), e.GetContent().GetData(), linkedAccount, linkedCloud)
@@ -81,26 +82,28 @@ func updateResource(ctx context.Context, tracerProvider trace.TracerProvider, ra
 		log.Errorf("cannot update resource /%v%v: %w", deviceID, href, err)
 	}
 	coapContentFormat := stringToSupportedMediaType(contentType)
-	ctx = kitNetGrpc.CtxWithToken(ctx, linkedAccount.Data.Origin().AccessToken.String())
-	_, err = raClient.ConfirmResourceUpdate(ctx, &commands.ConfirmResourceUpdateRequest{
-		ResourceId: &commands.ResourceId{
-			DeviceId: deviceID,
-			Href:     href,
-		},
-		CorrelationId: e.GetAuditContext().GetCorrelationId(),
-		CommandMetadata: &commands.CommandMetadata{
-			ConnectionId: linkedAccount.ID,
-			Sequence:     math.CastTo[uint64](time.Now().UnixNano()),
-		},
-		Content: &commands.Content{
-			Data:              content,
-			ContentType:       contentType,
-			CoapContentFormat: coapContentFormat,
-		},
-		Status: status,
-	})
-	if err != nil {
-		return fmt.Errorf("cannot update resource /%v%v: %w", deviceID, href, err)
+	return func(ctx context.Context, linkedAccount store.LinkedAccount) error {
+		ctx = kitNetGrpc.CtxWithToken(ctx, linkedAccount.Data.Origin().AccessToken.String())
+		_, err := raClient.ConfirmResourceUpdate(ctx, &commands.ConfirmResourceUpdateRequest{
+			ResourceId: &commands.ResourceId{
+				DeviceId: deviceID,
+				Href:     href,
+			},
+			CorrelationId: e.GetAuditContext().GetCorrelationId(),
+			CommandMetadata: &commands.CommandMetadata{
+				ConnectionId: linkedAccount.ID,
+				Sequence:     math.CastTo[uint64](time.Now().UnixNano()),
+			},
+			Content: &commands.Content{
+				Data:              content,
+				ContentType:       contentType,
+				CoapContentFormat: coapContentFormat,
+			},
+			Status: status,
+		})
+		if err != nil {
+			return fmt.Errorf("cannot update resource /%v%v: %w", deviceID, href, err)
+		}
+		return nil
 	}
-	return nil
 }

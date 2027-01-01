@@ -166,23 +166,23 @@ func newResourceAggregateClient(config ResourceAggregateConfig, fileWatcher *fsn
 	return raClient, fl.ToFunction(), nil
 }
 
-func newDevicesSubscription(ctx context.Context, config Config, raClient raService.ResourceAggregateClient, fileWatcher *fsnotify.Watcher, logger log.Logger, tracerProvider trace.TracerProvider) (*DevicesSubscription, func(), error) {
+func newDevicesSubscription(ctx context.Context, config Config, raClient raService.ResourceAggregateClient, refresher tokensRefresher, fileWatcher *fsnotify.Watcher, logger log.Logger) (*DevicesSubscription, func(), error) {
 	var fl fn.FuncList
 
-	grpcClient, closeGrpcClient, err := newGrpcGatewayClient(config.Clients.GrpcGateway, fileWatcher, logger, tracerProvider)
+	grpcClient, closeGrpcClient, err := newGrpcGatewayClient(config.Clients.GrpcGateway, fileWatcher, logger, refresher.tracerProvider)
 	if err != nil {
 		return nil, nil, fmt.Errorf("cannot create to grpc-gateway client: %w", err)
 	}
 	fl.AddFunc(closeGrpcClient)
 
-	sub, closeSub, err := newSubscriber(config.Clients.Eventbus.NATS, fileWatcher, logger, tracerProvider)
+	sub, closeSub, err := newSubscriber(config.Clients.Eventbus.NATS, fileWatcher, logger, refresher.tracerProvider)
 	if err != nil {
 		fl.Execute()
 		return nil, nil, fmt.Errorf("cannot create subscriber: %w", err)
 	}
 	fl.AddFunc(closeSub)
 
-	devicesSubscription := NewDevicesSubscription(ctx, tracerProvider, grpcClient, raClient, sub, config.Clients.Subscription.HTTP.ReconnectInterval)
+	devicesSubscription := NewDevicesSubscription(ctx, refresher, grpcClient, raClient, sub, config.Clients.Subscription.HTTP.ReconnectInterval)
 	return devicesSubscription, fl.ToFunction(), nil
 }
 
@@ -216,12 +216,12 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 		return nil, fmt.Errorf("cannot create to resource aggregate client: %w", err)
 	}
 	listener.AddCloseFunc(closeRaClient)
-	devicesSubscription, closeDevSub, err := newDevicesSubscription(ctx, config, raClient, fileWatcher, logger, tracerProvider)
+	store, closeStore, err := newStore(ctx, config.Clients.Storage.MongoDB, fileWatcher, logger, tracerProvider)
 	if err != nil {
 		cleanUp.Execute()
-		return nil, fmt.Errorf("cannot create devices subscription subscriber: %w", err)
+		return nil, fmt.Errorf("cannot create store: %w", err)
 	}
-	listener.AddCloseFunc(closeDevSub)
+	listener.AddCloseFunc(closeStore)
 
 	taskProcessor := NewTaskProcessor(raClient, tracerProvider, config.TaskProcessor.MaxParallel, config.TaskProcessor.CacheSize,
 		config.TaskProcessor.Timeout, config.TaskProcessor.Delay)
@@ -233,15 +233,9 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 	}
 	listener.AddCloseFunc(closeIsClient)
 
-	store, closeStore, err := newStore(ctx, config.Clients.Storage.MongoDB, fileWatcher, logger, tracerProvider)
-	if err != nil {
-		cleanUp.Execute()
-		return nil, fmt.Errorf("cannot create store: %w", err)
-	}
-	listener.AddCloseFunc(closeStore)
-
 	validator, err := validator.New(ctx, toValidator(config.APIs.HTTP.Authorization.Config), fileWatcher, logger, tracerProvider)
 	if err != nil {
+		cleanUp.Execute()
 		return nil, fmt.Errorf("cannot create validator: %w", err)
 	}
 	listener.AddCloseFunc(validator.Close)
@@ -252,6 +246,16 @@ func New(ctx context.Context, config Config, fileWatcher *fsnotify.Watcher, logg
 		return nil, fmt.Errorf("cannot create device provider: %w", err)
 	}
 	listener.AddCloseFunc(provider.Close)
+	// the functions are called in the reverse order: before the provider and the store are closed
+	listener.AddCloseFunc(store.waitForRefreshes)
+
+	refresher := tokensRefresher{provider: provider, store: store, tracerProvider: tracerProvider}
+	devicesSubscription, closeDevSub, err := newDevicesSubscription(ctx, config, raClient, refresher, fileWatcher, logger)
+	if err != nil {
+		cleanUp.Execute()
+		return nil, fmt.Errorf("cannot create devices subscription subscriber: %w", err)
+	}
+	listener.AddCloseFunc(closeDevSub)
 
 	subMgr := NewSubscriptionManager(config.APIs.HTTP.EventsURL, isClient, raClient, store, devicesSubscription,
 		provider, taskProcessor.Trigger, tracerProvider)
