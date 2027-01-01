@@ -24,10 +24,6 @@ import (
 	"google.golang.org/grpc/status"
 )
 
-// ErrRetryCommand is returned (wrapped) by Operations when processing of the pending command must be repeated. It has
-// an effect only for the handlers created by NewDeviceSubscriptionHandlersWithRetry.
-var ErrRetryCommand = errors.New("retry command")
-
 type syncVersion struct {
 	dbVersionWasSet   bool
 	dbVersion         uint64
@@ -35,51 +31,10 @@ type syncVersion struct {
 	natsVersionWasSet bool
 }
 
-// commandState is the state of processing of the commands of one type for one resource.
-type commandState struct {
-	// mutex is locked while a command is processed
-	mutex sync.Mutex
-	// succeeded is the newest successfully processed version
-	succeeded       uint64
-	succeededWasSet bool
-	// failed contains the versions newer than succeeded which failed permanently
-	failed map[uint64]struct{}
-}
-
-func (c *commandState) process(version uint64, process func() error) error {
-	c.mutex.Lock()
-	defer c.mutex.Unlock()
-	if c.succeededWasSet && version <= c.succeeded {
-		// already processed or replaced by a newer command
-		return nil
-	}
-	if _, ok := c.failed[version]; ok {
-		return nil
-	}
-	err := process()
-	switch {
-	case err == nil:
-		c.succeeded = version
-		c.succeededWasSet = true
-		for v := range c.failed {
-			if v < version {
-				delete(c.failed, v)
-			}
-		}
-	case !errors.Is(err, ErrRetryCommand):
-		if c.failed == nil {
-			c.failed = make(map[uint64]struct{})
-		}
-		c.failed[version] = struct{}{}
-	}
-	return err
-}
-
 type DeviceSubscriptionHandlers struct {
 	operations             Operations
 	mutex                  sync.Mutex
 	pendingCommandsVersion map[uint64]*syncVersion
-	commands               map[uint64]*commandState // not nil if the commands are retried
 }
 
 type Operations interface {
@@ -97,16 +52,6 @@ func NewDeviceSubscriptionHandlers(operations Operations) *DeviceSubscriptionHan
 		operations:             operations,
 		pendingCommandsVersion: make(map[uint64]*syncVersion),
 	}
-}
-
-// NewDeviceSubscriptionHandlersWithRetry creates handlers which deliver a command again when Operations return
-// ErrRetryCommand. The commands of one type for one resource are processed one at a time, and a command is skipped when a
-// newer one was already successfully processed. A skipped command is not confirmed, so its caller waits until the deadline
-// of the request.
-func NewDeviceSubscriptionHandlersWithRetry(operations Operations) *DeviceSubscriptionHandlers {
-	h := NewDeviceSubscriptionHandlers(operations)
-	h.commands = make(map[uint64]*commandState)
-	return h
 }
 
 func (h *DeviceSubscriptionHandlers) wantToProcessEvent(key, eventVersion uint64, fromDB bool) bool {
@@ -152,23 +97,6 @@ func (h *DeviceSubscriptionHandlers) wantToProcessEvent(key, eventVersion uint64
 	return true
 }
 
-func (h *DeviceSubscriptionHandlers) processEvent(key, eventVersion uint64, fromDB bool, process func() error) error {
-	if h.commands == nil {
-		if !h.wantToProcessEvent(key, eventVersion, fromDB) {
-			return nil
-		}
-		return process()
-	}
-	h.mutex.Lock()
-	c, ok := h.commands[key]
-	if !ok {
-		c = new(commandState)
-		h.commands[key] = c
-	}
-	h.mutex.Unlock()
-	return c.process(eventVersion, process)
-}
-
 func toCRC64(v string) uint64 {
 	c := crc64.New(crc64.MakeTable(crc64.ISO))
 	c.Write([]byte(v))
@@ -176,9 +104,11 @@ func toCRC64(v string) uint64 {
 }
 
 func (h *DeviceSubscriptionHandlers) HandleResourceUpdatePending(ctx context.Context, val *events.ResourceUpdatePending, fromDB bool) error {
-	err := h.processEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB, func() error {
-		return h.operations.UpdateResource(ctx, val)
-	})
+	if !h.wantToProcessEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB) {
+		return nil
+	}
+
+	err := h.operations.UpdateResource(ctx, val)
 	if err != nil {
 		return fmt.Errorf("unable to update resource %v: %w", val, err)
 	}
@@ -186,9 +116,11 @@ func (h *DeviceSubscriptionHandlers) HandleResourceUpdatePending(ctx context.Con
 }
 
 func (h *DeviceSubscriptionHandlers) HandleResourceRetrievePending(ctx context.Context, val *events.ResourceRetrievePending, fromDB bool) error {
-	err := h.processEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB, func() error {
-		return h.operations.RetrieveResource(ctx, val)
-	})
+	if !h.wantToProcessEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB) {
+		return nil
+	}
+
+	err := h.operations.RetrieveResource(ctx, val)
 	if err != nil {
 		return fmt.Errorf("unable to retrieve resource %v: %w", val, err)
 	}
@@ -196,9 +128,11 @@ func (h *DeviceSubscriptionHandlers) HandleResourceRetrievePending(ctx context.C
 }
 
 func (h *DeviceSubscriptionHandlers) HandleResourceDeletePending(ctx context.Context, val *events.ResourceDeletePending, fromDB bool) error {
-	err := h.processEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB, func() error {
-		return h.operations.DeleteResource(ctx, val)
-	})
+	if !h.wantToProcessEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB) {
+		return nil
+	}
+
+	err := h.operations.DeleteResource(ctx, val)
 	if err != nil {
 		return fmt.Errorf("unable to delete resource %v: %w", val, err)
 	}
@@ -206,9 +140,11 @@ func (h *DeviceSubscriptionHandlers) HandleResourceDeletePending(ctx context.Con
 }
 
 func (h *DeviceSubscriptionHandlers) HandleResourceCreatePending(ctx context.Context, val *events.ResourceCreatePending, fromDB bool) error {
-	err := h.processEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB, func() error {
-		return h.operations.CreateResource(ctx, val)
-	})
+	if !h.wantToProcessEvent(toCRC64(val.GetResourceId().ToUUID().String()+val.EventType()), val.Version(), fromDB) {
+		return nil
+	}
+
+	err := h.operations.CreateResource(ctx, val)
 	if err != nil {
 		return fmt.Errorf("unable to create resource %v: %w", val, err)
 	}
@@ -216,9 +152,11 @@ func (h *DeviceSubscriptionHandlers) HandleResourceCreatePending(ctx context.Con
 }
 
 func (h *DeviceSubscriptionHandlers) HandleDeviceMetadataUpdatePending(ctx context.Context, val *events.DeviceMetadataUpdatePending, fromDB bool) error {
-	err := h.processEvent(toCRC64(val.AggregateID()+val.EventType()), val.Version(), fromDB, func() error {
-		return h.operations.UpdateDeviceMetadata(ctx, val)
-	})
+	if !h.wantToProcessEvent(toCRC64(val.AggregateID()+val.EventType()), val.Version(), fromDB) {
+		return nil
+	}
+
+	err := h.operations.UpdateDeviceMetadata(ctx, val)
 	if err != nil {
 		return fmt.Errorf("unable to update device metadata %v: %w", val, err)
 	}
@@ -439,9 +377,6 @@ func (s *DeviceSubscriber) processPendingCommand(ctx context.Context, h *DeviceS
 func (s *DeviceSubscriber) coldStartPendingCommandsLocked(getContext func() (context.Context, context.CancelFunc), h *DeviceSubscriptionHandlers) error {
 	ctx, cancel := getContext()
 	defer cancel()
-	// releases the stream if it is not read to the end, the cancel function of the getContext can do nothing
-	ctx, cancelStream := context.WithCancel(ctx)
-	defer cancelStream()
 	resp, err := s.rdClient.GetPendingCommands(ctx, &pbGRPC.GetPendingCommandsRequest{
 		DeviceIdFilter: []string{s.deviceID},
 	})
@@ -537,10 +472,6 @@ func (s *DeviceSubscriber) Handle(ctx context.Context, iter eventbus.Iter) (err 
 		}
 		err := sendEvent(ctx, pendingCommandsHandler, ev)
 		if err != nil {
-			if errors.Is(err, ErrRetryCommand) {
-				// the command is delivered again with the pending commands
-				s.triggerReconnect()
-			}
 			return err
 		}
 	}

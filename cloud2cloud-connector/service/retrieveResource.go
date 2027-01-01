@@ -51,31 +51,34 @@ func retrieveDeviceResource(ctx context.Context, traceProvider trace.TracerProvi
 	return respContentType, respContent, commands.Status_OK, nil
 }
 
-func retrieveResource(ctx context.Context, traceProvider trace.TracerProvider, raClient raService.ResourceAggregateClient, e *raEvents.ResourceRetrievePending, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud) error {
+// retrieveResource retrieves the resource from the linked cloud and returns the confirmation of its result.
+func retrieveResource(ctx context.Context, traceProvider trace.TracerProvider, raClient raService.ResourceAggregateClient, e *raEvents.ResourceRetrievePending, linkedAccount store.LinkedAccount, linkedCloud store.LinkedCloud) confirmCommand {
 	deviceID := e.GetResourceId().GetDeviceId()
 	href := e.GetResourceId().GetHref()
 	contentType, content, status, err := retrieveDeviceResource(ctx, traceProvider, deviceID, href, linkedAccount, linkedCloud)
 	if err != nil {
-		log.Errorf("cannot update resource /%v%v: %w", deviceID, href, err)
+		log.Errorf("cannot retrieve resource /%v%v: %w", deviceID, href, err)
 	}
 	coapContentFormat := stringToSupportedMediaType(contentType)
-	ctx = kitNetGrpc.CtxWithToken(ctx, linkedAccount.Data.Origin().AccessToken.String())
-	_, err = raClient.ConfirmResourceRetrieve(ctx, &commands.ConfirmResourceRetrieveRequest{
-		ResourceId:    commands.NewResourceID(deviceID, href),
-		CorrelationId: e.GetAuditContext().GetCorrelationId(),
-		CommandMetadata: &commands.CommandMetadata{
-			ConnectionId: linkedAccount.ID,
-			Sequence:     math.CastTo[uint64](time.Now().UnixNano()),
-		},
-		Content: &commands.Content{
-			Data:              content,
-			ContentType:       contentType,
-			CoapContentFormat: coapContentFormat,
-		},
-		Status: status,
-	})
-	if err != nil {
-		return fmt.Errorf("cannot update resource /%v%v: %w", deviceID, href, err)
+	return func(ctx context.Context, linkedAccount store.LinkedAccount) error {
+		ctx = kitNetGrpc.CtxWithToken(ctx, linkedAccount.Data.Origin().AccessToken.String())
+		_, err := raClient.ConfirmResourceRetrieve(ctx, &commands.ConfirmResourceRetrieveRequest{
+			ResourceId:    commands.NewResourceID(deviceID, href),
+			CorrelationId: e.GetAuditContext().GetCorrelationId(),
+			CommandMetadata: &commands.CommandMetadata{
+				ConnectionId: linkedAccount.ID,
+				Sequence:     math.CastTo[uint64](time.Now().UnixNano()),
+			},
+			Content: &commands.Content{
+				Data:              content,
+				ContentType:       contentType,
+				CoapContentFormat: coapContentFormat,
+			},
+			Status: status,
+		})
+		if err != nil {
+			return fmt.Errorf("cannot retrieve resource /%v%v: %w", deviceID, href, err)
+		}
+		return nil
 	}
-	return nil
 }

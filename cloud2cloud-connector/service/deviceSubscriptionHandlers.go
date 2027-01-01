@@ -27,6 +27,10 @@ import (
 
 const NOT_SUPPORTED_ERR = "not supported"
 
+// confirmRetryTimeout limits how long the confirmation of a command is repeated. The tokens are refreshed with each pull
+// of the devices, so a longer failure is not caused by an expired token.
+const confirmRetryTimeout = 15 * time.Minute
+
 type deviceSubscriptionHandlers struct {
 	onResourceUpdatePending   func(ctx context.Context, val *raEvents.ResourceUpdatePending) error
 	onResourceRetrievePending func(ctx context.Context, val *raEvents.ResourceRetrievePending) error
@@ -178,7 +182,7 @@ func (c *DevicesSubscription) loadLinkedAccount(d *deviceSubscription) (store.Li
 	return linkedAccount, nil
 }
 
-// isTemporaryError returns true when the command can succeed later, e.g. after the token is refreshed.
+// isTemporaryError returns true when the confirmation can succeed later, e.g. after the token is refreshed.
 func isTemporaryError(err error) bool {
 	var grpcStatus interface{ GRPCStatus() *status.Status }
 	if !errors.As(err, &grpcStatus) {
@@ -192,33 +196,75 @@ func isTemporaryError(err error) bool {
 	}
 }
 
-// withLinkedAccount processes a pending command with the current linked account. The processing is canceled when the
-// subscription is closed (subCtx). The command is delivered again after a temporary error.
-func (c *DevicesSubscription) withLinkedAccount(ctx, subCtx context.Context, d *deviceSubscription, process func(ctx context.Context, linkedAccount store.LinkedAccount) error) error {
+// confirmCommand sends the result of a processed pending command to the resource aggregate. It can be called repeatedly.
+type confirmCommand = func(ctx context.Context, linkedAccount store.LinkedAccount) error
+
+// processCommand processes a pending command with the current linked account and confirms its result. The processing is
+// canceled when the subscription is closed (subCtx). The command is sent to the linked cloud only once: after a temporary
+// error only the confirmation is repeated, without blocking other commands.
+func (c *DevicesSubscription) processCommand(ctx, subCtx context.Context, d *deviceSubscription, process func(ctx context.Context, linkedAccount store.LinkedAccount) confirmCommand) error {
 	linkedAccount, err := c.loadLinkedAccount(d)
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithCancel(ctx)
+	processCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stop := context.AfterFunc(subCtx, cancel)
 	defer stop()
-	err = process(ctx, linkedAccount)
-	if isTemporaryError(err) {
-		return fmt.Errorf("%w: %w", grpcClient.ErrRetryCommand, err)
+	confirm := process(processCtx, linkedAccount)
+	err = c.confirmCommand(processCtx, d, confirm)
+	if !isTemporaryError(err) || subCtx.Err() != nil {
+		return err
 	}
-	return err
+	log.Debugf("confirmation of the command of device %v will be repeated: %v", d.deviceID, err)
+	go func() {
+		// ctx can be canceled when the handler returns
+		retryCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), confirmRetryTimeout)
+		defer cancel()
+		stop := context.AfterFunc(subCtx, cancel)
+		defer stop()
+		if err := c.retryConfirmCommand(retryCtx, d, confirm); err != nil && subCtx.Err() == nil {
+			log.Errorf("cannot confirm command of device %v: %w", d.deviceID, err)
+		}
+	}()
+	return nil
+}
+
+// confirmCommand confirms the command with the current token of the linked account.
+func (c *DevicesSubscription) confirmCommand(ctx context.Context, d *deviceSubscription, confirm confirmCommand) error {
+	linkedAccount, err := c.loadLinkedAccount(d)
+	if err != nil {
+		return err
+	}
+	return confirm(ctx, linkedAccount)
+}
+
+// retryConfirmCommand repeats the confirmation until it succeeds or fails permanently. The resource aggregate refuses the
+// confirmation of a canceled or expired command, which is a permanent error.
+func (c *DevicesSubscription) retryConfirmCommand(ctx context.Context, d *deviceSubscription, confirm confirmCommand) error {
+	ticker := time.NewTicker(c.reconnectInterval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-ticker.C:
+		}
+		if err := c.confirmCommand(ctx, d, confirm); !isTemporaryError(err) {
+			return err
+		}
+	}
 }
 
 func (c *DevicesSubscription) newOperations(subCtx context.Context, d *deviceSubscription) deviceSubscriptionHandlers {
 	return deviceSubscriptionHandlers{
 		onResourceUpdatePending: func(ctx context.Context, val *raEvents.ResourceUpdatePending) error {
-			return c.withLinkedAccount(ctx, subCtx, d, func(ctx context.Context, linkedAccount store.LinkedAccount) error {
+			return c.processCommand(ctx, subCtx, d, func(ctx context.Context, linkedAccount store.LinkedAccount) confirmCommand {
 				return updateResource(ctx, c.tracerProvider, c.raClient, val, linkedAccount, d.linkedCloud)
 			})
 		},
 		onResourceRetrievePending: func(ctx context.Context, val *raEvents.ResourceRetrievePending) error {
-			return c.withLinkedAccount(ctx, subCtx, d, func(ctx context.Context, linkedAccount store.LinkedAccount) error {
+			return c.processCommand(ctx, subCtx, d, func(ctx context.Context, linkedAccount store.LinkedAccount) confirmCommand {
 				return retrieveResource(ctx, c.tracerProvider, c.raClient, val, linkedAccount, d.linkedCloud)
 			})
 		},
@@ -236,9 +282,7 @@ func (c *DevicesSubscription) newOperations(subCtx context.Context, d *deviceSub
 			if linkedAccount, err := c.loadLinkedAccount(d); err == nil {
 				token = linkedAccount.Data.Origin().AccessToken.String()
 			}
-			return kitNetGrpc.CtxWithToken(subCtx, token), func() {
-				// no-op
-			}
+			return context.WithCancel(kitNetGrpc.CtxWithToken(subCtx, token))
 		},
 	}
 }
@@ -258,7 +302,7 @@ func (c *DevicesSubscription) newDeviceSubscriber(ctx, subCtx context.Context, d
 	if err != nil {
 		return nil, err
 	}
-	deviceSubscriber.SubscribeToPendingCommands(ctx, grpcClient.NewDeviceSubscriptionHandlersWithRetry(operations))
+	deviceSubscriber.SubscribeToPendingCommands(ctx, grpcClient.NewDeviceSubscriptionHandlers(operations))
 	return deviceSubscriber, nil
 }
 

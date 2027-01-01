@@ -6,10 +6,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
-	grpcClient "github.com/plgd-dev/hub/v2/grpc-gateway/client"
+	"github.com/plgd-dev/hub/v2/cloud2cloud-connector/store"
 	kitNetGrpc "github.com/plgd-dev/hub/v2/pkg/net/grpc"
 	"github.com/plgd-dev/hub/v2/resource-aggregate/commands"
 	raEvents "github.com/plgd-dev/hub/v2/resource-aggregate/events"
@@ -167,12 +169,35 @@ func TestDevicesSubscriptionAddFails(t *testing.T) {
 // confirmRAClient keeps the tokens used to confirm updates.
 type confirmRAClient struct {
 	raService.ResourceAggregateClient
-	tokens []string
-	err    error
+	mutex    sync.Mutex
+	tokens   []string
+	attempts int
+	errs     []error // errors returned by the next calls
+}
+
+func (c *confirmRAClient) setErrors(errs ...error) {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	c.attempts = 0
+	c.errs = errs
+}
+
+func (c *confirmRAClient) getAttempts() int {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	return c.attempts
 }
 
 func (c *confirmRAClient) ConfirmResourceUpdate(ctx context.Context, _ *commands.ConfirmResourceUpdateRequest, _ ...grpc.CallOption) (*commands.ConfirmResourceUpdateResponse, error) {
-	if err := errors.Join(ctx.Err(), c.err); err != nil {
+	c.mutex.Lock()
+	defer c.mutex.Unlock()
+	c.attempts++
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	if len(c.errs) > 0 {
+		err := c.errs[0]
+		c.errs = c.errs[1:]
 		return nil, err
 	}
 	token, err := kitNetGrpc.TokenFromOutgoingMD(ctx)
@@ -230,14 +255,33 @@ func TestDevicesSubscriptionOperations(t *testing.T) {
 	require.Equal(t, []string{testOriginAccessToken, "new-origin"}, raClient.tokens)
 	require.Equal(t, []string{AuthorizationBearerPrefix + testTargetAccessToken, AuthorizationBearerPrefix + "new-target"}, targetTokens)
 
-	// only a command which failed temporarily is delivered again
-	for code, retry := range map[codes.Code]bool{codes.Unauthenticated: true, codes.Unavailable: true, codes.InvalidArgument: false, codes.ResourceExhausted: false} {
-		raClient.err = status.Error(code, "test")
-		err := ops.UpdateResource(context.Background(), event)
-		require.Error(t, err)
-		require.Equal(t, retry, errors.Is(err, grpcClient.ErrRetryCommand), code)
+	// a permanent error is not repeated
+	c.reconnectInterval = time.Millisecond
+	targetTokens = nil
+	for _, code := range []codes.Code{codes.InvalidArgument, codes.ResourceExhausted} {
+		raClient.setErrors(status.Error(code, "test"))
+		require.Error(t, ops.UpdateResource(context.Background(), event))
+		require.Equal(t, 1, raClient.getAttempts())
 	}
-	raClient.err = nil
+	require.Len(t, targetTokens, 2)
+
+	// only the confirmation is repeated after a temporary error
+	targetTokens = nil
+	cmdCtx, cancelCmd := context.WithCancel(context.Background())
+	raClient.setErrors(status.Error(codes.Unauthenticated, "test"), status.Error(codes.Unavailable, "test"))
+	require.NoError(t, ops.UpdateResource(cmdCtx, event))
+	cancelCmd() // like the context of the loaded pending commands
+	require.Eventually(t, func() bool { return raClient.getAttempts() == 3 }, 5*time.Second, time.Millisecond)
+	require.Never(t, func() bool { return raClient.getAttempts() > 3 }, 50*time.Millisecond, 5*time.Millisecond)
+	require.Len(t, raClient.tokens, 3)
+	require.Len(t, targetTokens, 1)
+
+	// the repeating ends when the command does not exist anymore
+	raClient.setErrors(status.Error(codes.Unavailable, "test"), status.Error(codes.InvalidArgument, "canceled"))
+	require.NoError(t, ops.UpdateResource(context.Background(), event))
+	require.Eventually(t, func() bool { return raClient.getAttempts() == 2 }, 5*time.Second, time.Millisecond)
+	require.Never(t, func() bool { return raClient.getAttempts() > 2 }, 50*time.Millisecond, 5*time.Millisecond)
+	raClient.setErrors()
 	targetTokens = nil
 
 	// a command in progress is not confirmed after the subscription is closed
@@ -246,11 +290,35 @@ func TestDevicesSubscriptionOperations(t *testing.T) {
 		assert.NoError(t, err)
 		assert.NoError(t, c.DeleteLinkedAccounts("victimAccount"))
 	}
-	err := ops.UpdateResource(context.Background(), event)
-	require.Error(t, err)
-	require.NotErrorIs(t, err, grpcClient.ErrRetryCommand)
-	require.Len(t, raClient.tokens, 2)
+	require.Error(t, ops.UpdateResource(context.Background(), event))
+	require.Len(t, raClient.tokens, 3)
+	require.Zero(t, raClient.getAttempts())
 	// and new commands are not sent
 	require.Error(t, ops.UpdateResource(context.Background(), event))
 	require.Len(t, targetTokens, 1)
+}
+
+func TestDevicesSubscriptionCloseStopsConfirmation(t *testing.T) {
+	rh := newTestRequestHandler(t)
+	c := rh.subManager.devicesSubscription
+	c.reconnectInterval = time.Millisecond
+	victim, _, _ := addTestDevices(t, rh)
+	subCtx, cancel := context.WithCancel(context.Background())
+	victim.d.cancel = cancel
+	ctx, cancelCtx := context.WithCancel(context.Background())
+	defer cancelCtx()
+
+	var attempts atomic.Int32
+	process := func(context.Context, store.LinkedAccount) confirmCommand {
+		return func(context.Context, store.LinkedAccount) error {
+			attempts.Add(1)
+			return status.Error(codes.Unavailable, "test")
+		}
+	}
+	require.NoError(t, c.processCommand(ctx, subCtx, victim.d, process))
+	require.Eventually(t, func() bool { return attempts.Load() > 2 }, 5*time.Second, time.Millisecond)
+	require.NoError(t, victim.d.Close())
+	time.Sleep(20 * time.Millisecond)
+	stopped := attempts.Load()
+	require.Never(t, func() bool { return attempts.Load() != stopped }, 50*time.Millisecond, 5*time.Millisecond)
 }
