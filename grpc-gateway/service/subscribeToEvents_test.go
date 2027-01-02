@@ -1011,7 +1011,9 @@ func TestCoAPGatewayServiceHeartbeat(t *testing.T) {
 	defer ra.Stop()
 
 	coapgwCfg := coapgwTest.MakeConfig(t)
-	coapgwCfg.ServiceHeartbeat.TimeToLive = time.Second * 3
+	// The validity of the heartbeat is set before it is written to the database. If the write takes longer than the time to
+	// live, the coap-gateway gets an expired heartbeat and shuts itself down, so the time must cover also a slow database.
+	coapgwCfg.ServiceHeartbeat.TimeToLive = time.Second * 10
 	coapgw := &restartable{stop: coapgwTest.New(t, coapgwCfg)}
 	defer coapgw.Stop()
 
