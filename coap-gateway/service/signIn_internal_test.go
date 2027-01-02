@@ -15,6 +15,7 @@ import (
 	"github.com/plgd-dev/go-coap/v3/mux"
 	coapService "github.com/plgd-dev/hub/v2/pkg/net/coap/service"
 	pkgJwt "github.com/plgd-dev/hub/v2/pkg/security/jwt"
+	"github.com/plgd-dev/hub/v2/resource-aggregate/commands"
 	"github.com/plgd-dev/hub/v2/test/config"
 	oauthTest "github.com/plgd-dev/hub/v2/test/oauth-server/test"
 	oauthUri "github.com/plgd-dev/hub/v2/test/oauth-server/uri"
@@ -246,25 +247,25 @@ func TestSignInHandlerWaitsForPreviousRequest(t *testing.T) {
 
 	for _, login := range []bool{true, false} {
 		client := newSession(service, nil, "", time.Time{})
+		body, err := cbor.Encode(CoapSignInReq{
+			DeviceID:    "device",
+			UserID:      "user",
+			AccessToken: "123",
+			Login:       login,
+		})
+		require.NoError(t, err)
 		call := func(ctx context.Context) error {
-			body, err := cbor.Encode(CoapSignInReq{
-				DeviceID:    "device",
-				UserID:      "user",
-				AccessToken: "123",
-				Login:       login,
-			})
-			require.NoError(t, err)
 			msg := pool.NewMessage(ctx)
 			msg.SetCode(coapCodes.POST)
 			msg.SetBody(bytes.NewReader(body))
-			_, err = signInHandler(&mux.Message{Message: msg}, client)
+			_, err := signInHandler(&mux.Message{Message: msg}, client)
 			return err
 		}
 
 		// the previous request is still processing
 		require.NoError(t, client.signInLock.Acquire(context.Background(), 1))
 		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*50)
-		err := call(ctx)
+		err = call(ctx)
 		cancel()
 		require.ErrorIs(t, err, context.DeadlineExceeded)
 
@@ -290,4 +291,19 @@ func TestSignInHandlerWaitsForPreviousRequest(t *testing.T) {
 		// the lock is released also after a failure
 		require.True(t, client.signInLock.TryAcquire(1))
 	}
+}
+
+func TestResolveTwinEnabled(t *testing.T) {
+	ctx := context.Background()
+	client := newSession(&Service{}, nil, "", time.Time{})
+	// unknown setting
+	require.True(t, client.resolveTwinEnabled(ctx, nil))
+
+	// a repeated sign in doesn't get the setting from the resource-aggregate, and the device with the disabled twin doesn't
+	// have the device observer
+	require.False(t, client.resolveTwinEnabled(ctx, &commands.UpdateDeviceMetadataResponse{TwinEnabled: false}))
+	require.False(t, client.resolveTwinEnabled(ctx, nil))
+
+	require.True(t, client.resolveTwinEnabled(ctx, &commands.UpdateDeviceMetadataResponse{TwinEnabled: true}))
+	require.True(t, client.resolveTwinEnabled(ctx, nil))
 }

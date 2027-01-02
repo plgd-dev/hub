@@ -137,6 +137,7 @@ func (c *session) updateAuthorizationContext(deviceID, userID, accessToken strin
 
 func (c *session) updateBySignInData(ctx context.Context, upd updateType, deviceId, owner string) (*commands.UpdateDeviceMetadataResponse, error) {
 	if upd == updateTypeChanged {
+		c.twinDisabled.Store(false)
 		c.cancelResourceSubscriptions(true)
 		if err := c.closeDeviceSubscriber(); err != nil {
 			c.Errorf("failed to close previous device subscription: %w", err)
@@ -200,16 +201,15 @@ func signInError(err error) error {
 }
 
 func (c *session) resolveTwinEnabled(ctx context.Context, updateDeviceMetadataResp *commands.UpdateDeviceMetadataResponse) bool {
-	twinEnabled := true
 	if updateDeviceMetadataResp != nil {
-		twinEnabled = updateDeviceMetadataResp.GetTwinEnabled()
-	} else {
-		deviceObs, ok, _ := c.getDeviceObserver(ctx)
-		if ok {
-			twinEnabled = deviceObs.GetTwinEnabled()
-		}
+		twinEnabled := updateDeviceMetadataResp.GetTwinEnabled()
+		c.twinDisabled.Store(!twinEnabled)
+		return twinEnabled
 	}
-	return twinEnabled
+	if deviceObs, ok, _ := c.getDeviceObserver(ctx); ok {
+		return deviceObs.GetTwinEnabled()
+	}
+	return !c.twinDisabled.Load()
 }
 
 func getSignInDataFromClaims(ctx context.Context, client *session, signIn CoapSignInReq) (string, time.Time, error) {

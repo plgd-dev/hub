@@ -9,6 +9,7 @@ import (
 	"math"
 	"net"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/pion/dtls/v4"
@@ -122,6 +123,10 @@ type session struct {
 	// previous one is finished, and the repeated one must not start the twin synchronization until the connection of
 	// the device is stored, otherwise the states of the synchronization are lost.
 	signInLock *semaphore.Weighted
+
+	// twinDisabled is set by the sign in. A device with the disabled twin doesn't have to have the device observer, so a
+	// repeated sign in cannot get the setting from it.
+	twinDisabled atomic.Bool
 }
 
 // newSession creates and initializes client
@@ -528,7 +533,10 @@ func (c *session) batchNotifyContentChanged(ctx context.Context, deviceID string
 }
 
 func (c *session) getLocalEndpoints() []string {
-	localEndpoints, err := coap.GetEndpointsFromDeviceResource(c.Context(), c)
+	// the sign in waits for the endpoints, so a device that doesn't respond must not block it
+	ctx, cancel := context.WithTimeout(c.Context(), c.server.config.APIs.COAP.KeepAlive.Timeout)
+	defer cancel()
+	localEndpoints, err := coap.GetEndpointsFromDeviceResource(ctx, c)
 	if err != nil {
 		c.getLogger().Warnf("cannot get local endpoints: %v", err)
 		return nil
