@@ -382,6 +382,10 @@ func signInHandler(req *mux.Message, client *session) (*pool.Message, error) {
 		if err != nil {
 			return nil, statusErrorf(coapCodes.BadRequest, errFmtSignIn, fmt.Errorf("cannot decode body: %w", err))
 		}
+		if err = client.signInLock.Acquire(req.Context(), 1); err != nil {
+			return nil, statusErrorf(coapCodes.ServiceUnavailable, errFmtSignIn, fmt.Errorf("previous request is still processing: %w", err))
+		}
+		defer client.signInLock.Release(1)
 		switch signIn.Login {
 		case true:
 			return signInPostHandler(req, client, signIn)

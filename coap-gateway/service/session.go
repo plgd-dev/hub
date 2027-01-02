@@ -117,6 +117,11 @@ type session struct {
 	// blockSignOff is used to block sign off until all commands from hub are finished.
 	// eg: factory reset was send via /oic/mnt resource and sign off are called in parallel.
 	blockSignOff *semaphore.Weighted
+
+	// signInLock serializes sign in and sign out requests of the connection. A device can repeat the sign in before the
+	// previous one is finished, and the repeated one must not start the twin synchronization until the connection of
+	// the device is stored, otherwise the states of the synchronization are lost.
+	signInLock *semaphore.Weighted
 }
 
 // newSession creates and initializes client
@@ -130,6 +135,7 @@ func newSession(server *Service, coapConn mux.Conn, tlsDeviceID string, tlsValid
 		refreshCache:          NewRefreshCache(),
 		tlsValidUntil:         tlsValidUntil,
 		blockSignOff:          semaphore.NewWeighted(math.MaxInt64),
+		signInLock:            semaphore.NewWeighted(1),
 	}
 }
 

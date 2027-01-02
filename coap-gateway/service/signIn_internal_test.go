@@ -4,17 +4,22 @@
 package service
 
 import (
+	"bytes"
 	"context"
 	"testing"
 	"time"
 
 	"github.com/golang-jwt/jwt/v5"
+	coapCodes "github.com/plgd-dev/go-coap/v3/message/codes"
+	"github.com/plgd-dev/go-coap/v3/message/pool"
+	"github.com/plgd-dev/go-coap/v3/mux"
 	coapService "github.com/plgd-dev/hub/v2/pkg/net/coap/service"
 	pkgJwt "github.com/plgd-dev/hub/v2/pkg/security/jwt"
 	"github.com/plgd-dev/hub/v2/test/config"
 	oauthTest "github.com/plgd-dev/hub/v2/test/oauth-server/test"
 	oauthUri "github.com/plgd-dev/hub/v2/test/oauth-server/uri"
 	"github.com/plgd-dev/hub/v2/test/security"
+	"github.com/plgd-dev/kit/v2/codec/cbor"
 	"github.com/stretchr/testify/require"
 )
 
@@ -227,5 +232,62 @@ func TestSignOutPostHandlerVerifyToken(t *testing.T) {
 			return
 		}
 		t.Run(tt.name, tf)
+	}
+}
+
+func TestSignInHandlerWaitsForPreviousRequest(t *testing.T) {
+	jwks := security.NewTestJwks(t)
+	defer jwks.Close()
+
+	service := &Service{
+		config:       makeConfig(),
+		jwtValidator: oauthTest.GetJWTValidator(jwks.URL()),
+	}
+
+	for _, login := range []bool{true, false} {
+		client := newSession(service, nil, "", time.Time{})
+		call := func(ctx context.Context) error {
+			body, err := cbor.Encode(CoapSignInReq{
+				DeviceID:    "device",
+				UserID:      "user",
+				AccessToken: "123",
+				Login:       login,
+			})
+			require.NoError(t, err)
+			msg := pool.NewMessage(ctx)
+			msg.SetCode(coapCodes.POST)
+			msg.SetBody(bytes.NewReader(body))
+			_, err = signInHandler(&mux.Message{Message: msg}, client)
+			return err
+		}
+
+		// the previous request is still processing
+		require.NoError(t, client.signInLock.Acquire(context.Background(), 1))
+		ctx, cancel := context.WithTimeout(context.Background(), time.Millisecond*50)
+		err := call(ctx)
+		cancel()
+		require.ErrorIs(t, err, context.DeadlineExceeded)
+
+		done := make(chan error, 1)
+		go func() {
+			done <- call(context.Background())
+		}()
+		select {
+		case err = <-done:
+			require.Fail(t, "request was processed before the previous one finished", "error: %v", err)
+		case <-time.After(time.Millisecond * 50):
+		}
+
+		// the request continues after the previous one, and it fails on the invalid token
+		client.signInLock.Release(1)
+		select {
+		case err = <-done:
+			require.ErrorIs(t, err, pkgJwt.ErrCannotParseToken)
+		case <-time.After(time.Second * 10):
+			require.Fail(t, "request is blocked")
+		}
+
+		// the lock is released also after a failure
+		require.True(t, client.signInLock.TryAcquire(1))
 	}
 }
